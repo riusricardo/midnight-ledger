@@ -39,6 +39,7 @@ mod common {
     pub struct TestServer {
         pub handle: ServerHandle,
         pub port: u16,
+        thread: std::thread::JoinHandle<()>,
     }
 
     impl TestServer {
@@ -77,7 +78,7 @@ mod common {
 
         let (tx, rx) = std::sync::mpsc::channel();
 
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             rt::System::new().block_on(async move {
                 let pool = WorkerPool::new(num_workers, job_limit, 600.0);
                 let (srv, bound_port) =
@@ -91,12 +92,24 @@ mod common {
         let (handle, port) = rx.recv().expect("Failed to receive server handle");
         log::info!("Started test server on port {}", port);
 
-        TestServer { handle, port }
+        TestServer {
+            handle,
+            port,
+            thread,
+        }
     }
 
+    /// Stops the server and waits for its thread, whose runtime ends only once the proofs it is
+    /// still running have returned: no proof outlives the test. A test binary that exits while
+    /// a proof runs on the GPU races the CUDA runtime's exit-time teardown, and the proving
+    /// thread can crash.
     pub async fn stop_server(server: TestServer) {
         log::info!("Stopping server on port {}", server.port);
         server.handle.stop(false).await;
+        let thread = server.thread;
+        rt::task::spawn_blocking(move || thread.join().expect("Server thread panicked"))
+            .await
+            .expect("Failed to join the server thread");
     }
 }
 
