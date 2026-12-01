@@ -3174,7 +3174,7 @@ dependencies = [
 [[package]]
 name = "midnight-bls12-381-cuda"
 version = "0.3.0"
-source = "git+https://github.com/riusricardo/midnight-bls12-381-cuda?branch=main#ffab2451951b40834087ba77fa3ca5a341a0a712"
+source = "git+https://github.com/riusricardo/midnight-bls12-381-cuda?branch=main#71f1ef1284353383c9ca4f091d47973822022fd6"
 dependencies = [
  "ff 0.13.1",
  "group 0.13.0",
