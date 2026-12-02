@@ -31,7 +31,8 @@ arm64 by cross-compilation, and loaded as `proof-server-gpu:<version>-amd64` and
 machine's own platform is also tagged `proof-server-gpu:<version>`. `--platforms` selects platforms.
 
 To publish, push the per-platform tags and assemble the multi-platform tags in the registry, as
-upstream's release does:
+upstream's release does. A later build of a version already published gets its own tag,
+`<version>-<n>`, so that `<version>` keeps meaning what it did:
 
 ```bash
 docker tag proof-server-gpu:9.0.2-amd64 <registry>/<name>:9.0.2-amd64   # and -arm64

@@ -16,7 +16,7 @@ the GPU; without one it proves on the CPU like upstream's image.
 
   ```bash
   docker info | grep -i nvidia     # the "nvidia" runtime is listed
-  docker run --rm --gpus all --entrypoint nvidia-smi ricardomnf/midnight-proof-server-gpu:9.0.2
+  docker run --rm --gpus all --entrypoint nvidia-smi ricardomnf/midnight-proof-server-gpu:9.0.2-1
   ```
 
 ## Start
@@ -26,7 +26,7 @@ docker run -d --name midnight-proof-server --restart unless-stopped \
   --gpus all -p 6300:6300 \
   -v proof-server-params:/var/cache/midnight/zk-params \
   -v proof-server-gpu:/var/cache/midnight-gpu \
-  ricardomnf/midnight-proof-server-gpu:9.0.2
+  ricardomnf/midnight-proof-server-gpu:9.0.2-1
 ```
 
 | Part | Why |
@@ -38,8 +38,8 @@ docker run -d --name midnight-proof-server --restart unless-stopped \
 | `proof-server-gpu` volume | keeps the GPU calibration, measured once on the first start |
 
 Options go after the image name, as with upstream's image, for example
-`... ricardomnf/midnight-proof-server-gpu:9.0.2 --num-workers 4 -v`. A command that is not an option
-runs as given: `... ricardomnf/midnight-proof-server-gpu:9.0.2 midnight-proof-server --help`.
+`... ricardomnf/midnight-proof-server-gpu:9.0.2-1 --num-workers 4 -v`. A command that is not an option
+runs as given: `... ricardomnf/midnight-proof-server-gpu:9.0.2-1 midnight-proof-server --help`.
 
 The first start with an empty parameters volume downloads the parameters and the built-in circuits'
 proving keys before the server reports ready; later starts only verify them. Then it initializes the
@@ -50,7 +50,7 @@ The same with Docker Compose:
 ```yaml
 services:
   proof-server:
-    image: ricardomnf/midnight-proof-server-gpu:9.0.2
+    image: ricardomnf/midnight-proof-server-gpu:9.0.2-1
     container_name: midnight-proof-server
     restart: unless-stopped
     ports:
@@ -83,7 +83,7 @@ and NVIDIA's Windows driver gives WSL 2 the GPU. Windows has not been tested wit
 4. The same command, on one line for PowerShell:
 
    ```powershell
-   docker run -d --name midnight-proof-server --restart unless-stopped --gpus all -p 6300:6300 -v proof-server-params:/var/cache/midnight/zk-params -v proof-server-gpu:/var/cache/midnight-gpu ricardomnf/midnight-proof-server-gpu:9.0.2
+   docker run -d --name midnight-proof-server --restart unless-stopped --gpus all -p 6300:6300 -v proof-server-params:/var/cache/midnight/zk-params -v proof-server-gpu:/var/cache/midnight-gpu ricardomnf/midnight-proof-server-gpu:9.0.2-1
    ```
 
 The container sees the CPUs and memory WSL 2 gives its virtual machine (set in
@@ -144,7 +144,7 @@ docker exec midnight-proof-server midnight-proof-server autotune --show
 # nothing else uses the GPU or the CPUs while it measures
 docker stop midnight-proof-server
 docker run --rm --gpus all -v proof-server-gpu:/var/cache/midnight-gpu \
-  ricardomnf/midnight-proof-server-gpu:9.0.2 midnight-proof-server autotune --refresh
+  ricardomnf/midnight-proof-server-gpu:9.0.2-1 midnight-proof-server autotune --refresh
 docker start midnight-proof-server
 ```
 
@@ -162,7 +162,7 @@ Each option can also be given as its environment variable (`-e NAME=value`).
 | `--job-timeout` | `MIDNIGHT_PROOF_SERVER_JOB_TIMEOUT` | 600 | seconds a job may take |
 | `--params-cache-mib` | `MIDNIGHT_PROOF_SERVER_PARAMS_CACHE_MIB` | 256 | prover parameters kept in memory between proofs (0: read them for every proof) |
 | `--no-fetch-params` | `MIDNIGHT_PROOF_SERVER_NO_FETCH_PARAMS` | off | never download parameters (see below) |
-| `-v`, `--verbose` | `MIDNIGHT_PROOF_SERVER_VERBOSE` | off | debug logging, including lines for every GPU transform: for troubleshooting |
+| `-v`, `--verbose` | `MIDNIGHT_PROOF_SERVER_VERBOSE` | off | debug logging, for troubleshooting |
 | `-p`, `--port` | `MIDNIGHT_PROOF_SERVER_PORT`, else `PORT` | 6300 | the port inside the container |
 | | `MIDNIGHT_DEVICE` | `auto` | `auto`: each operation on the GPU or the CPU by size; `gpu` or `cpu` forces one |
 | | `MIDNIGHT_GPU_DEVICE` | 0 | which of the GPUs the container sees |
@@ -203,7 +203,7 @@ already be there.
 
 ```bash
 docker run -d ... -v /srv/zk-params:/var/cache/midnight/zk-params:ro \
-  ricardomnf/midnight-proof-server-gpu:9.0.2 --no-fetch-params
+  ricardomnf/midnight-proof-server-gpu:9.0.2-1 --no-fetch-params
 ```
 
 ## Upgrading
@@ -215,8 +215,9 @@ docker run -d --name midnight-proof-server ... ricardomnf/midnight-proof-server-
 ```
 
 Use the same `docker run` options as before. The volumes keep the parameters and the calibration.
-Tags: `<version>` (for example `9.0.2`) for both platforms, `<version>-amd64` / `<version>-arm64` for
-one, and `latest` for the newest release; pin a version in production.
+Tags: `<version>` (for example `9.0.2`) is the build of that upstream release, `<version>-<n>` (for
+example `9.0.2-1`) a later build of the same version with fixes made since; each covers both platforms,
+and `-amd64` / `-arm64` after it selects one. `latest` is the newest build. Pin a tag in production.
 
 ## Troubleshooting
 
@@ -233,9 +234,9 @@ one, and `latest` for the newest release; pin a version in production.
 ## What is in the image
 
 ```bash
-docker inspect --format '{{json .Config.Labels}}' ricardomnf/midnight-proof-server-gpu:9.0.2
-docker run --rm --entrypoint cat ricardomnf/midnight-proof-server-gpu:9.0.2 /opt/midnight-gpu/BUILD_MANIFEST
-docker run --rm --entrypoint cat ricardomnf/midnight-proof-server-gpu:9.0.2 /opt/midnight-gpu/backend/BUILD_INFO
+docker inspect --format '{{json .Config.Labels}}' ricardomnf/midnight-proof-server-gpu:9.0.2-1
+docker run --rm --entrypoint cat ricardomnf/midnight-proof-server-gpu:9.0.2-1 /opt/midnight-gpu/BUILD_MANIFEST
+docker run --rm --entrypoint cat ricardomnf/midnight-proof-server-gpu:9.0.2-1 /opt/midnight-gpu/backend/BUILD_INFO
 ```
 
 The labels name the commits the image was built from (this repository, the CUDA backend and both
