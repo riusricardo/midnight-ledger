@@ -158,7 +158,7 @@ Each option can also be given as its environment variable (`-e NAME=value`).
 | Option | Variable | Default | Meaning |
 |---|---|---|---|
 | `--num-workers` | `MIDNIGHT_PROOF_SERVER_NUM_WORKERS` | `auto` | proofs proved at once; `auto` is one per CPU available to the container (at least 2) |
-| `--job-capacity` | `MIDNIGHT_PROOF_SERVER_JOB_CAPACITY` | 10 | requests that may wait for a worker; more are refused with HTTP 429 |
+| `--job-capacity` | `MIDNIGHT_PROOF_SERVER_JOB_CAPACITY` | `auto` | requests that may wait for a worker; more are refused with HTTP 429. `auto` is 8 per worker and at least 10; a number is used as given (0: no limit) |
 | `--job-timeout` | `MIDNIGHT_PROOF_SERVER_JOB_TIMEOUT` | 600 | seconds a job may take |
 | `--params-cache-mib` | `MIDNIGHT_PROOF_SERVER_PARAMS_CACHE_MIB` | 256 | prover parameters kept in memory between proofs (0: read them for every proof) |
 | `--no-fetch-params` | `MIDNIGHT_PROOF_SERVER_NO_FETCH_PARAMS` | off | never download parameters (see below) |
@@ -172,7 +172,9 @@ Each option can also be given as its environment variable (`-e NAME=value`).
 
 Size `--num-workers` to the proofs your clients send at once, within the host memory their largest
 proofs need together; workers beyond that have nothing to do. Clients send a transaction's proofs
-together, so bursts above `--job-capacity` are refused: raise it for bursty load.
+together, and requests beyond `--job-capacity` are refused, so the capacity follows the workers
+unless you set it. A waiting request holds its body in memory: with large key material in the
+requests, set a capacity the host's memory can hold.
 
 ## Choosing the GPU
 

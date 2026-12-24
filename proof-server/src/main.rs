@@ -29,6 +29,8 @@ use tracing_subscriber::{Layer, Registry};
 use transient_crypto::proofs::{KeyLocation, Resolver as ResolverT};
 
 mod gpu;
+mod job_capacity;
+use job_capacity::{DEFAULT_JOB_CAPACITY, JobCapacity};
 mod num_workers;
 use num_workers::{DEFAULT_NUM_WORKERS, NumWorkers};
 
@@ -44,8 +46,10 @@ struct Args {
     port: u16,
     #[arg(short, long, env = "MIDNIGHT_PROOF_SERVER_VERBOSE")]
     verbose: bool,
-    #[arg(long, default_value_t = 10, env = "MIDNIGHT_PROOF_SERVER_JOB_CAPACITY")]
-    job_capacity: usize,
+    /// Requests that may wait for a worker (one more is answered 429): a number
+    /// (0: no limit), or `auto` for 8 per worker and at least 10.
+    #[arg(long, default_value_t = DEFAULT_JOB_CAPACITY, env = "MIDNIGHT_PROOF_SERVER_JOB_CAPACITY")]
+    job_capacity: JobCapacity,
     /// Proofs proved at once: a number, or `auto` for one per CPU available to the
     /// process (at least 2).
     #[arg(long, default_value_t = DEFAULT_NUM_WORKERS, env = "MIDNIGHT_PROOF_SERVER_NUM_WORKERS")]
@@ -105,9 +109,10 @@ async fn main() -> std::io::Result<()> {
         ks.into_iter().collect::<Result<Vec<_>, _>>()?;
         keys.into_iter().collect::<Result<Vec<_>, _>>()?;
     }
+    let num_workers = args.num_workers.for_this_process();
     let pool = WorkerPool::new(
-        args.num_workers.for_this_process(),
-        args.job_capacity,
+        num_workers,
+        args.job_capacity.for_workers(num_workers),
         args.job_timeout,
     );
     server(args.port, !args.no_fetch_params, pool)
