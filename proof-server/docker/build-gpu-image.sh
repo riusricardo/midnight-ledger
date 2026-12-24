@@ -71,6 +71,7 @@ for platform in ${platforms//,/ }; do
     --build-arg BACKEND_COMMIT="$backend_rev" \
     --build-arg PROOFS_V1_COMMIT="$(locked midnight-proofs 0.7.3)" \
     --build-arg PROOFS_V2_COMMIT="$(locked midnight-proofs 0.8.2)" \
+    --build-arg PROOFS_V3_COMMIT="$(locked midnight-proofs 0.9.0-rc.2)" \
     "${tags[@]}" \
     "$root"
   echo "built $tag:$version-$arch (backend $backend_rev)"

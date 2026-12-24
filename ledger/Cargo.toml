@@ -1,6 +1,6 @@
 [package]
-name = "midnight-ledger-v9"
-version = "1.0.2"
+name = "midnight-ledger-v10"
+version = "1.0.0"
 edition = "2024"
 license.workspace = true
 repository.workspace = true
@@ -8,36 +8,44 @@ description = "Provides the transaction format and semantics for Midnight."
 
 [features]
 default = ["proof-verifying"]
-proving = []
+proving = ["dep:zkir_v2", "dep:zkir_v3", "dep:zkir_v4"]
 # marker: if this enabled, your ledger *isn't* a stable build!
 unstable = []
 proof-verifying = ["zswap/proof-verifying"]
 # Warning: This *disables* a small amount of well-formedness checking for test setups!
-test-utilities = ["dep:reqwest", "dep:zkir_v2", "dep:zkir_v3"]
+test-utilities = ["dep:reqwest", "dep:zkir_v2", "dep:zkir_v3", "dep:zkir_v4", "zkir_v4/test-utilities"]
 proptest = ["dep:proptest", "dep:proptest-derive", "coin-structure/proptest"]
-mock-verify = ["transient-crypto/mock-verify", "zkir_v2/mock-verify"]
+mock-verify = ["transient-crypto/mock-verify", "transient-crypto-3/mock-verify", "zkir_v2/mock-verify"]
 fixed-point-custom-serde = ["base-crypto/fixed-point-custom-serde"]
-# GPU proving. The ledger itself is prover-agnostic (it drives a
-# `ProvingProvider`); the prover lives in zkir, whose `gpu` covers both zk
-# stacks (the 0.7.x pipeline and the 0.8.x one for IR V2+ and zkir-v3). Pulls
-# zkir in so `--features gpu` is never a silent no-op.
-gpu = ["dep:zkir_v2", "zkir_v2/gpu", "transient-crypto/gpu"]
-# Kept as an alias of `gpu` for existing build commands.
-gpu-v2 = ["gpu"]
+# GPU proving on the three midnight-proofs lines that `proving_versions` proves
+# with (src/gpu.rs). Naming the lines here enables their forks' `gpu` for every
+# crate that links them (see the workspace's [patch.crates-io]).
+gpu = [
+  "proving",
+  "dep:midnight-proofs", "midnight-proofs/gpu",
+  "dep:midnight-proofs-v2", "midnight-proofs-v2/gpu",
+  "dep:midnight-proofs-v1", "midnight-proofs-v1/gpu",
+]
 
 [dependencies]
-coin-structure = { version = "3.0.1", path = "../coin-structure", package = "midnight-coin-structure" }
-onchain-runtime = { version = "4.0.1", path = "../onchain-runtime", package = "midnight-onchain-runtime" }
-zswap = { version = "9.0.1", path = "../zswap", package = "midnight-zswap" }
+coin-structure = { version = "4.0.0", path = "../coin-structure", package = "midnight-coin-structure" }
+onchain-runtime = { version = "5.0.0", path = "../onchain-runtime", package = "midnight-onchain-runtime" }
+zswap = { version = "10.0.0", path = "../zswap", package = "midnight-zswap" }
 base-crypto = { version = "1.1.1", path = "../base-crypto", package = "midnight-base-crypto" }
-transient-crypto = { version = "3.1.0", path = "../transient-crypto", package = "midnight-transient-crypto" }
-transient-crypto-old = { package = "midnight-transient-crypto", version = "^2.0.0" }
-storage = { version = "3.1.0", path = "../storage", package = "midnight-storage" }
+transient-crypto = { version = "4.0.0", path = "../transient-crypto", package = "midnight-transient-crypto" }
+transient-crypto-2 = { package = "midnight-transient-crypto", version = "^2.2.1" }
+transient-crypto-3 = { package = "midnight-transient-crypto", version = "^3.1.1" }
+storage = { version = "4.0.0", path = "../storage", package = "midnight-storage" }
 serialize = { version = "1.2.1", path = "../serialize", package = "midnight-serialize" }
-midnight-ledger-static = { version = "10.0.0", path = "../static", package = "midnight-ledger-static" }
+midnight-ledger-static = { version = "11.0.0", path = "../static", package = "midnight-ledger-static" }
 
-zkir_v2 = { version = "2.2.0", path = "../zkir", package = "midnight-zkir", optional = true }
+zkir_v2 = { version = "2.2.0", package = "midnight-zkir", optional = true }
 zkir_v3 = { version = "3.2.1", package = "midnight-zkir", optional = true }
+zkir_v4 = { version = "4.0.0-rc.2", git = "https://github.com/midnightntwrk/midnight-zkir", tag = "zkir-4.0.0-rc.2", package = "midnight-zkir", optional = true }
+
+midnight-proofs = { version = "0.9.0-rc.2", optional = true }
+midnight-proofs-v2 = { package = "midnight-proofs", version = "0.8", optional = true }
+midnight-proofs-v1 = { package = "midnight-proofs", version = "0.7", optional = true }
 
 tokio = { version = "^1.46.1", features = ["rt", "macros"] }
 lazy_static = "^1.5.0"
@@ -69,7 +77,7 @@ proptest = { version = "~1.6.0", optional = true }
 proptest-derive = { version = "0.8", optional = true }
 
 [dev-dependencies]
-midnight-ledger-v9 = { path = ".", features = ["test-utilities", "proptest", "fixed-point-custom-serde"] }
+midnight-ledger-v10 = { path = ".", features = ["test-utilities", "proptest", "fixed-point-custom-serde"] }
 onchain-vm = { path = "../onchain-vm", package = "midnight-onchain-vm" }
 storage = { path = "../storage", package = "midnight-storage", features = ["parity-db", "public-internal-structure", "test-utilities"] }
 storage-core = { path = "../storage-core", package = "midnight-storage-core", features = ["test-utilities", "layout-v2", "gc-v1"] }
@@ -80,18 +88,19 @@ tempfile = "3.20"
 pastey = "0.2.1"
 serde_json = "^1.0.140"
 hex = "^0.4.3"
-# For the ledger-level GPU k-sweep benchmark (tests/gpu_ksweep.rs): drive each
-# prover seam (midnight_proofs::plonk::create_proof) on synthetic circuits.
-# Naming follows zkir: unsuffixed = current (0.8.x) stack, `-v1` = 0.7.x. Both
-# lines are redirected to the GPU forks via the workspace [patch.crates-io].
-# `deterministic-lookups` (fork feature) makes proof bytes reproducible for a
-# seeded rng, so gpu_benchmark can gate GPU proofs byte-for-byte against CPU
-# proofs. As a dev-dependency feature it reaches test builds only; the library
-# and the proof server keep upstream's (randomly ordered) lookup filling.
+# The GPU tests (tests/gpu_*.rs) drive each line's prover
+# (midnight_proofs::plonk::create_proof) on circuits of their own. Unsuffixed is
+# 0.9.x, `-v2` 0.8.x, `-v1` 0.7.x; the workspace's [patch.crates-io] redirects
+# all three to the GPU forks. The forks' `deterministic-*` features make proof
+# bytes reproducible for a seeded rng, so that GPU proofs can be compared byte for
+# byte with CPU proofs. As dev-dependency features they reach test builds only;
+# the library and the proof server keep upstream's randomness.
+midnight-proofs = { version = "0.9.0-rc.2", features = ["deterministic-quotient"] }
+midnight-curves = "0.4.0-rc.2"
+midnight-proofs-v2 = { package = "midnight-proofs", version = "0.8", features = ["deterministic-lookups"] }
+midnight-curves-v2 = { package = "midnight-curves", version = "0.3" }
 midnight-proofs-v1 = { package = "midnight-proofs", version = "0.7", features = ["deterministic-lookups"] }
 midnight-curves-v1 = { package = "midnight-curves", version = "0.2" }
-midnight-proofs = { version = "0.8", features = ["deterministic-lookups"] }
-midnight-curves = "0.3"
 blake2b_simd = "1"
 rand_chacha = "0.3"
 

@@ -15,9 +15,9 @@
 //!
 //! The data provider reads, checks and parses a parameter file on every
 //! `get_params` call, so every proof job got a new `ParamsKZG` instance. GPU
-//! builds keep per instance what they derive from the parameters (zkir's
-//! converted instance for IR V0/V1, the SRS bases uploaded to the device), so a
-//! new instance per job redid that work for every proof. This cache keeps the
+//! builds keep per instance what they derive from the parameters (the SRS bases
+//! uploaded to the device, the ledger's converted instance for circuits before
+//! IR v4), so a new instance per job redid that work for every proof. This cache keeps the
 //! instances of the most recently used `k` while their bases fit a byte budget
 //! (`--params-cache-mib`): a parameter set larger than the budget is still read
 //! for every job, and a budget of zero turns the cache off. Evicting an instance
@@ -31,7 +31,7 @@ use transient_crypto::proofs::{ParamsProver, ParamsProverProvider};
 use crate::endpoints::PUBLIC_PARAMS;
 
 /// The budget, in MiB, when nothing sets one (library users, tests).
-pub const DEFAULT_PARAMS_CACHE_MIB: u64 = 256;
+pub const DEFAULT_PARAMS_CACHE_MIB: u64 = 512;
 
 static BUDGET_BYTES: OnceLock<u64> = OnceLock::new();
 
@@ -82,9 +82,9 @@ impl ParamsProverProvider for ParamsCache {
 }
 
 /// The host memory of a parameter set's bases: the coefficient and the Lagrange
-/// bases, of equal length.
+/// bases and the Lagrange bases' two suffix sums, of equal length.
 fn params_bytes(params: &ParamsProver) -> u64 {
-    2 * std::mem::size_of_val(params.as_ref().g_lagrange()) as u64
+    4 * std::mem::size_of_val(params.as_ref().g_lagrange()) as u64
 }
 
 /// Entries by `k`, least recently used first, within a byte budget.
@@ -156,17 +156,17 @@ mod tests {
         assert_eq!(budget_bytes(), 64 << 20);
     }
 
-    /// Both bases of a parameter set read from the data provider (the files the
+    /// The four bases of a parameter set read from the data provider (the files the
     /// integration tests read): 2^k points each.
     #[tokio::test]
-    async fn a_parameter_set_counts_both_bases() {
+    async fn a_parameter_set_counts_every_base() {
         let k = 10;
         let params = PUBLIC_PARAMS
             .get_params(k)
             .await
             .expect("params for k = 10");
         let point = std::mem::size_of_val(&params.as_ref().g_lagrange()[0]) as u64;
-        assert_eq!(params_bytes(&params), 2 * (1u64 << k) * point);
+        assert_eq!(params_bytes(&params), 4 * (1u64 << k) * point);
     }
 
     #[test]

@@ -11,17 +11,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! GPU proving at start-up: the `autotune` subcommand and the parameter cache's
-//! option (GPU builds), and the backend's initialization with its log lines
-//! (every build; without GPU support no line is compiled in and nothing is
-//! logged).
+//! GPU proving at start-up (GPU builds): the `autotune` subcommand, the parameter
+//! cache's option, and the backend's initialization with its log lines.
 
+use ledger::gpu::{GpuCalibration, GpuCalibrationSource, LINES};
 use tracing::{error, info, warn};
-use zkir::{GpuCalibration, GpuLineStatus};
 
-// The options of GPU builds. (A plain comment: clap would turn a doc comment on a
-// flattened group into the command's description in `--help`.)
-#[cfg(feature = "gpu")]
+// (A plain comment: clap would turn a doc comment on a flattened group into the
+// command's description in `--help`.)
 #[derive(clap::Args, Debug)]
 pub(crate) struct GpuArgs {
     /// Prover parameters kept in memory between proofs, in MiB of base points: the
@@ -34,8 +31,7 @@ pub(crate) struct GpuArgs {
     params_cache_mib: u64,
 }
 
-/// The `autotune` subcommand, listed under `--help` in GPU builds.
-#[cfg(feature = "gpu")]
+/// The `autotune` subcommand, listed under `--help`.
 pub(crate) const AUTOTUNE_HELP: &str = "\
 GPU calibration:
   midnight-proof-server autotune [--refresh | --show] [--quiet]
@@ -46,56 +42,45 @@ GPU calibration:
       else midnight-gpu/autotune-v1.conf in $XDG_CACHE_HOME or ~/.cache.";
 
 /// Runs `midnight-proof-server autotune ...` and exits with its code, if that
-/// is the command line. GPU builds mount the CUDA backend's calibration command
-/// as a subcommand. It is dispatched before clap parses, so its flags, output
-/// and exit codes are those of the backend's standalone `midnight-gpu-autotune`.
-#[cfg(feature = "gpu")]
+/// is the command line: the CUDA backend's calibration command as a subcommand.
+/// It is dispatched before clap parses, so its flags, output and exit codes are
+/// those of the backend's standalone `midnight-gpu-autotune`.
 pub(crate) fn run_autotune_if_asked() {
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "autotune")
     {
-        let code = zkir::autotune_cli("midnight-proof-server autotune", std::env::args().skip(2));
+        let code =
+            ledger::gpu::autotune_cli("midnight-proof-server autotune", std::env::args().skip(2));
         std::process::exit(code.into());
     }
 }
 
-/// GPU builds (`--features gpu`): loads and warms the CUDA backend once, on the
-/// main thread, before the worker pool exists, and makes its calibration
-/// effective (measuring it first if none is persisted for this machine), so the
-/// first proof pays for neither.
+/// Loads and warms the CUDA backend once, on the main thread, before the worker
+/// pool exists, and makes its calibration effective (measuring it first if none
+/// is persisted for this machine), so the first proof pays for neither.
 ///
-/// Only `MIDNIGHT_DEVICE=cpu` proves on the CPU: in any other mode a GPU build
+/// Only `MIDNIGHT_DEVICE=cpu` proves on the CPU: in any other mode a server
 /// without a usable GPU could prove nothing, so this logs the backend's error
 /// (the device, the cause, the CPU mode) and exits, before the server listens.
 pub(crate) fn init_backend() {
-    let gpu = zkir::init_gpu_backend().unwrap_or_else(|failure| {
+    let calibration = ledger::gpu::init_gpu_backend().unwrap_or_else(|failure| {
         error!("GPU proving cannot start: {failure}");
         std::process::exit(1)
     });
-    for (line, status, calibration) in gpu.lines_with_calibration() {
-        match status {
-            GpuLineStatus::Initialized => {
+    match calibration {
+        Some(calibration) => {
+            for line in LINES {
                 info!("GPU proving backend for {line} initialized");
-                if let Some(calibration) = calibration {
-                    log_gpu_calibration(line, calibration);
-                }
             }
-            GpuLineStatus::Skipped => {
-                info!("MIDNIGHT_DEVICE=cpu: GPU proving backend for {line} not initialized")
-            }
-            GpuLineStatus::NotCompiled => {}
+            log_gpu_calibration(calibration);
         }
+        None => info!("MIDNIGHT_DEVICE=cpu: GPU proving backend not initialized"),
     }
-    // Both lines share one backend instance and so one calibration; what is left
-    // to report is the device mode and the thresholds it routes work by.
-    if let Some(info) = zkir::gpu_backend_info() {
-        info!("GPU proving: {info}");
-    }
+    info!("GPU proving: {}", ledger::gpu::gpu_backend_info());
 }
 
 /// Sets the budget of the prover parameters kept in memory (`--params-cache-mib`).
-#[cfg(feature = "gpu")]
 pub(crate) fn set_params_cache_budget(args: &GpuArgs) {
     midnight_proof_server::params_cache::set_budget_mib(args.params_cache_mib);
     info!(
@@ -104,19 +89,19 @@ pub(crate) fn set_params_cache_budget(args: &GpuArgs) {
     );
 }
 
-/// Logs where a line's GPU/CPU crossovers come from, warning if any is the
-/// backend's built-in default rather than measured on this machine.
-fn log_gpu_calibration(line: &str, calibration: GpuCalibration) {
-    info!("GPU calibration for {line}: {calibration}");
+/// Logs where the GPU/CPU crossovers come from, warning if any is the backend's
+/// built-in default rather than measured on this machine.
+fn log_gpu_calibration(calibration: GpuCalibration) {
+    info!("GPU calibration: {calibration}");
     if calibration.on_fallback() {
         match calibration.source() {
-            zkir::GpuCalibrationSource::Disabled => warn!(
-                "MIDNIGHT_AUTOTUNE=0: {line} proves with the built-in GPU crossovers, \
-                 not ones measured on this machine"
+            GpuCalibrationSource::Disabled => warn!(
+                "MIDNIGHT_AUTOTUNE=0: proving with the built-in GPU crossovers, not ones \
+                 measured on this machine"
             ),
             _ => warn!(
-                "{line} proves with the built-in GPU crossovers: no calibration could be \
-                 measured or loaded; check `midnight-proof-server autotune --show`"
+                "proving with the built-in GPU crossovers: no calibration could be measured or \
+                 loaded; check `midnight-proof-server autotune --show`"
             ),
         }
     }

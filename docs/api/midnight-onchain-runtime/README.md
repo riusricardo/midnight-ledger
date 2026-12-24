@@ -1,4 +1,4 @@
-**@midnight-ntwrk/onchain-runtime v4.0.2**
+**@midnight-ntwrk/onchain-runtime v5.0.0-rc.2**
 
 ***
 

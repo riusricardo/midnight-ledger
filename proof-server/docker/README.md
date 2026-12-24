@@ -36,16 +36,17 @@ upstream's release does. A later build of a version already published gets its o
 `<version>-<n>`, so that `<version>` keeps meaning what it did:
 
 ```bash
-docker tag proof-server-gpu:9.0.2-amd64 <registry>/<name>:9.0.2-amd64   # and -arm64
-docker push <registry>/<name>:9.0.2-amd64                               # and -arm64
-docker buildx imagetools create -t <registry>/<name>:9.0.2 -t <registry>/<name>:latest \
-  <registry>/<name>:9.0.2-amd64 <registry>/<name>:9.0.2-arm64
+version=10.0.0-rc.2
+docker tag proof-server-gpu:$version-amd64 <registry>/<name>:$version-amd64   # and -arm64
+docker push <registry>/<name>:$version-amd64                                  # and -arm64
+docker buildx imagetools create -t <registry>/<name>:$version -t <registry>/<name>:latest \
+  <registry>/<name>:$version-amd64 <registry>/<name>:$version-arm64
 ```
 
 ## Provenance
 
 - Labels: `org.opencontainers.image.revision` (this repository's commit), `midnight.gpu.backend.commit`,
-  `midnight.gpu.proofs-0.7.commit`, `midnight.gpu.proofs-0.8.commit`.
+  `midnight.gpu.proofs-0.7.commit`, `midnight.gpu.proofs-0.8.commit`, `midnight.gpu.proofs-0.9.commit`.
 - `/opt/midnight-gpu/BUILD_MANIFEST`: the platform, the commits `Cargo.lock` pins, the Rust and CUDA
   compilers.
 - `/opt/midnight-gpu/backend/BUILD_INFO`: the backend commit (checked against the pin during the

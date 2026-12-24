@@ -28,6 +28,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Layer, Registry};
 use transient_crypto::proofs::{KeyLocation, Resolver as ResolverT};
 
+#[cfg(feature = "gpu")]
 mod gpu;
 mod job_capacity;
 use job_capacity::{DEFAULT_JOB_CAPACITY, JobCapacity};
@@ -77,9 +78,11 @@ async fn main() -> std::io::Result<()> {
     gpu::run_autotune_if_asked();
     let args = Args::parse();
     init_logging(args.verbose);
-    gpu::init_backend();
     #[cfg(feature = "gpu")]
-    gpu::set_params_cache_budget(&args.gpu);
+    {
+        gpu::init_backend();
+        gpu::set_params_cache_budget(&args.gpu);
+    }
     if !args.no_fetch_params {
         info!("Ensuring zswap key material is available...");
         let resolver = Resolver::new(

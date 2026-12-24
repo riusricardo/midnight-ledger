@@ -63,7 +63,7 @@ def main():
         return new_text
 
     # `name` must really be a workspace member, but it need not be a
-    # *default* member (e.g. `ledger-wasm`), so default-members is overwritten
+    # *default* member (e.g. `zkir-v3`), so default-members is overwritten
     # rather than filtered. Path dependencies inside the workspace (e.g.
     # `storage-macros`) are members without being listed.
     is_path_dep = any(
@@ -104,7 +104,8 @@ def main():
         push_cmd.insert(-2, "--force")
     try:
         run("git", "-C", str(repo), "add", "Cargo.toml", f"{name}/Cargo.toml")
-        run("git", "-C", str(repo), "commit", "-m", msg)
+        # -s adds the DCO `Signed-off-by` trailer required by .githooks/commit-msg.
+        run("git", "-C", str(repo), "commit", "-s", "-m", msg)
         run(*tag_cmd)
         run(*push_cmd)
     finally:

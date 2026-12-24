@@ -2,19 +2,18 @@
 // Copyright (C) Midnight Foundation
 // SPDX-License-Identifier: Apache-2.0
 //
-// GPU proving benchmark on a REAL Ledger-9 Zswap+Dust
+// GPU proving benchmark on a REAL Ledger-10 Zswap+Dust
 // transaction, shaped like the Parity (closed-CUDA) reference run. See
 // midnight-bls12-381-cuda/openspec/changes/parity-comparable-benchmark.
 //
 // The transaction is the same shape as the reference fixture:
 //   2 zswap spends + 2 zswap outputs + 1 dust spend = 5 proof jobs.
 //
-// Which prover runs: on Ledger 9 all five built-in circuits ship as legacy
-// `ir-source[v2]` IR (=> IrMinorVersion::V0), so `zkir_v2::LocalProvingProvider`
-// routes every job through the OLD pipeline: transient-crypto-old (2.2) ->
-// midnight-zk-stdlib 1.3 -> midnight-proofs 0.7.x. GPU for this benchmark therefore
-// means the 0.7.x fork (zkir feature `gpu-v1`). The test prints the observed key
-// locations, IR versions and k values after proving, so this is checked per run.
+// Which prover runs: on Ledger 10 the built-in circuits are `ir-source[v4-generic]`, so
+// `proving_versions` proves every job with transient-crypto 4 and midnight-zkir 4 on
+// midnight-proofs 0.9.x. GPU for this benchmark therefore means the 0.9.x fork. The
+// test prints the observed key locations, IR tags and k values after proving, so this
+// is checked per run.
 //
 // Seeds and timing follow the reference: the warmup proves seed BENCH_SEED-1
 // (24301), timed iteration i proves seed BENCH_SEED+i (24302, 24303, ...). Every
@@ -23,14 +22,11 @@
 //   parity  construct the unbalanced tx from the funded state + balance_tx +
 //           Transaction::prove + proof verification + seal + tagged serialization
 //   prove   Transaction::prove alone (the five proof jobs)
-// In `gpu` builds zkir self-verifies every V0 proof inside Transaction::prove (as
-// Ledger 8 and the reference do), so verification is part of both numbers, and the
-// output calls the second one (and each job's time) `prove+self-verify`. Builds
-// without `gpu` keep upstream Ledger 9's unverified V0 path, so there the ledger's
-// well-formedness check is timed in its place to keep the parity region the same
-// shape; use one `gpu` build for both arms so they measure the same work. Every
-// sealed tx also passes the ledger's well-formedness check after the timers (proofs
-// against the built-in verifier keys, binding, signatures, limits); failure panics.
+// The proving pipeline verifies every proof it made, so verification is part of both
+// numbers, and the output calls the second one (and each job's time)
+// `prove+self-verify`. Every sealed tx also passes the ledger's well-formedness check
+// after the timers (proofs against the built-in verifier keys, binding, signatures,
+// limits); failure panics.
 // That check is timed on its own as `wf-check`: it verifies the same five proofs, so
 // it shows roughly how much of `prove+self-verify` is verification.
 // The one check skipped is fee balancing: TestState::balance_tx pays the fee it
@@ -40,30 +36,25 @@
 //
 // Params and keys: the data provider keeps nothing in memory, so every job re-reads
 // and SHA-256s its prover/verifier/IR files (as the proof server does); the prover
-// key is then deserialized from transient-crypto-old's PK_CACHE once warm. By
-// default SRS params are memoized per k, so the warmup really warms them: the 0.8.x
-// params are read, hashed and parsed once per k, and `gpu` builds of zkir also reuse
-// one converted 0.7.x instance per k, with its uploaded GPU bases. That measures a
-// server that holds its params, as this repo's proof server does in `gpu` builds
-// (proof-server/src/params_cache.rs, within a memory budget). Without `gpu` it proves
-// with the data provider's params, re-read for every job, so zkir also converts them
-// per job. BENCH_PARAMS_CACHE=0 measures that configuration by reloading the params
-// for every job; report both, as the RESULT line names the setting.
+// key is then deserialized from transient-crypto's PK_CACHE once warm. By default SRS
+// params are memoized per k, so the warmup really warms them, with their uploaded GPU
+// bases. That measures a server that holds its params, as this repo's proof server
+// does in `gpu` builds (proof-server/src/params_cache.rs, within a memory budget).
+// Without `gpu` it proves with the data provider's params, re-read for every job.
+// BENCH_PARAMS_CACHE=0 measures that configuration by reloading the params for every
+// job; report both, as the RESULT line names the setting.
 //
 // Byte-exactness (BENCH_DUMP / BENCH_EXPECT): everything this harness controls is
-// seeded, yet proofs are not reproducible with upstream midnight-proofs 0.7.3: its
-// lookup argument (`permute_expression_pair`, src/plonk/lookup/prover.rs:399 and
-// :430 upstream, :455 and :485 in the GPU fork) fills the permuted table's repeated
-// rows by iterating a std `HashMap`, whose order is random per map instance. Two
-// proves of one seed therefore differ, on CPU as on GPU. The GPU forks' opt-in
-// feature `deterministic-lookups` fills those rows in value order instead, and this
-// crate's dev-dependencies enable it, so test builds (this benchmark) prove
-// byte-identically across processes and devices; the library and the proof server
-// keep upstream's behaviour. A run
+// seeded, yet proofs are not reproducible with upstream midnight-proofs 0.9: it blinds
+// the quotient's pieces with the operating system's randomness, not the caller's. The
+// GPU fork's opt-in feature `deterministic-quotient` draws them from the caller's rng
+// instead, and this crate's dev-dependencies enable it, so test builds (this benchmark)
+// prove byte-identically across processes and devices; the library and the proof
+// server keep upstream's behaviour. A run
 // with BENCH_DUMP or BENCH_EXPECT first proves the warmup seed twice to learn
 // whether its prover is deterministic. BENCH_EXPECT requires both runs to be
 // deterministic and every sealed tx identical, byte for byte. With
-// BENCH_ALLOW_NONDETERMINISTIC=1 (for a build without `deterministic-lookups`) a
+// BENCH_ALLOW_NONDETERMINISTIC=1 (for a build without `deterministic-quotient`) a
 // run that is not deterministic is compared instead with its proofs erased: every
 // sealed tx identical with its proofs erased, and the same proofs (circuit, length)
 // in the same order; each proof's first differing byte is reported.
@@ -75,8 +66,8 @@
 // its dump therefore checks every GPU proof with the CPU (BLST) verifier.
 //
 // GPU work, from the backend's process-wide counters: in a gpu or Auto arm the timed
-// iterations must launch GPU MSMs and NTTs through the 0.7.x line and none through the
-// 0.8.x line (every circuit of the transaction is IR V0); the CPU arm of a `gpu` build
+// iterations must launch GPU MSMs and NTTs through the 0.9.x line and none through the
+// other two (every circuit of the transaction is IR v4); the CPU arm of a `gpu` build
 // must never load the GPU backend. Nothing falls back to the CPU: a GPU operation that
 // fails fails its proof.
 //
@@ -87,7 +78,7 @@
 //     error. Initialization also makes the autotune calibration effective: it loads
 //     the one persisted for this machine, or measures and persists one first
 //     (MIDNIGHT_AUTOTUNE_CACHE relocates the file, MIDNIGHT_AUTOTUNE=0 skips it). gpu
-//     and Auto print where each line's GPU/CPU crossovers come from (calibrated,
+//     and Auto print where the GPU/CPU crossovers come from (calibrated,
 //     env-override, fallback or disabled), so a report shows whether it ran
 //     calibrated; Auto also prints the effective MSM / NTT size thresholds.
 //   ICICLE_BACKEND_INSTALL_DIR = dir with our compiled CUDA .so (gpu/Auto)
@@ -119,7 +110,7 @@
 // GPU, beside the server's work. A `gpu` build asserts that it never loaded the GPU
 // backend, so the server's proofs were checked on the CPU.
 //
-// Key material: zswap/10/{spend,output}.{prover,verifier,bzkir}, dust/10/spend.* and
+// Key material: zswap/11/{spend,output}.{prover,verifier,bzkir}, dust/11/spend.* and
 // bls_midnight_2p{k} are resolved by the data provider from $MIDNIGHT_PP (else
 // $XDG_CACHE_HOME/midnight/zk-params, else ~/.cache/midnight/zk-params) and fetched
 // from $MIDNIGHT_PARAM_SOURCE (default https://srs.midnight.network/) when missing.
@@ -130,10 +121,10 @@
 //   export MIDNIGHT_LEDGER_TEST_STATIC_DIR="" \
 //     ICICLE_BACKEND_INSTALL_DIR=~/.local/icicle-backends/ours
 //   MIDNIGHT_DEVICE=gpu BENCH_DUMP=/tmp/gpu.bin \
-//     cargo test --release -p midnight-ledger-v9 --features proving,test-utilities,gpu \
+//     cargo test --release -p midnight-ledger-v10 --features proving,test-utilities,gpu \
 //     --test gpu_benchmark -- --nocapture --exact real_tx_prove_bench
 //   MIDNIGHT_DEVICE=cpu BENCH_EXPECT=/tmp/gpu.bin \
-//     cargo test --release -p midnight-ledger-v9 --features proving,test-utilities,gpu \
+//     cargo test --release -p midnight-ledger-v10 --features proving,test-utilities,gpu \
 //     --test gpu_benchmark -- --nocapture --exact real_tx_prove_bench
 // (Running the test binary directly also needs
 //  LD_LIBRARY_PATH=$PWD/target/release/deps/icicle/lib.)
@@ -143,10 +134,11 @@
 use base_crypto::rng::SplittableRng;
 use coin_structure::coin::{Info as CoinInfo, ShieldedTokenType};
 use midnight_ledger::prove::Resolver;
+use midnight_ledger::proving_versions::{self, VersionedProvingProvider};
 use midnight_ledger::structure::{ProofMarker, Transaction};
 use midnight_ledger::test_utilities::{ProofServerProvider, TestState, test_resolver};
 use midnight_ledger::verify::WellFormedStrictness;
-use midnight_ledger_v9 as midnight_ledger;
+use midnight_ledger_v10 as midnight_ledger;
 use onchain_runtime::cost_model::INITIAL_COST_MODEL;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -159,7 +151,6 @@ use transient_crypto::commitment::PureGeneratorPedersen;
 use transient_crypto::proofs::{
     ParamsProver, ParamsProverProvider, ProofPreimage, ProvingProvider, Resolver as ResolverT,
 };
-use zkir_v2::{IrMinorVersion, IrSource, LocalProvingProvider};
 use zswap::{Delta, Offer as ZswapOffer, Output as ZswapOutput};
 
 use lazy_static::lazy_static;
@@ -175,16 +166,6 @@ lazy_static! {
     /// The proof server to prove through, if any (see Proof server).
     static ref SERVER: Option<String> = std::env::var("BENCH_SERVER_URL").ok();
 }
-
-/// In `gpu` builds zkir verifies every V0 proof inside `Transaction::prove`.
-const PROVER_SELF_VERIFIES: bool = cfg!(feature = "gpu");
-
-/// What the `prove_ms` figures (and the per-job times) measure.
-const PROVE: &str = if PROVER_SELF_VERIFIES {
-    "prove+self-verify"
-} else {
-    "prove"
-};
 
 type SealedTx = Transaction<(), ProofMarker, PureGeneratorPedersen, InMemoryDB>;
 
@@ -262,7 +243,7 @@ impl<P: ProvingProvider> ProvingProvider for Recording<P> {
                 key: preimage.key_location.0.to_string(),
                 ms,
                 statement,
-                proof: proof.0.clone(),
+                proof: proof.bytes.clone(),
             });
         }
         res
@@ -315,64 +296,64 @@ fn cpu_device(device: &str) -> bool {
     matches!(device.to_lowercase().as_str(), "cpu" | "blst")
 }
 
-/// Whether `MIDNIGHT_DEVICE` forces the GPU (anything else but the CPU is Auto).
-fn gpu_device(device: &str) -> bool {
-    matches!(device.to_lowercase().as_str(), "gpu" | "cuda")
-}
-
 /// This process's GPU work as the backend counts it (process-wide counters, one arm
-/// per process): per proof line (0: midnight-proofs 0.7.x, 1: 0.8.x) the GPU MSMs and
-/// NTTs launched.
+/// per process): per proof line (0: midnight-proofs 0.7.x, 1: 0.8.x, 2: 0.9.x) the GPU
+/// MSMs and NTTs launched.
 #[cfg(feature = "gpu")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct GpuWork {
-    msm_ntt: [[u64; 2]; 2],
+    msm_ntt: [[u64; 2]; 3],
 }
 
 #[cfg(feature = "gpu")]
 impl GpuWork {
     fn now() -> Self {
-        use midnight_proofs_v1::gpu_accel::backend::diag::{OpKind, gpu_op_count};
+        use midnight_proofs::gpu_accel::backend::diag::{OpKind, gpu_op_count};
         GpuWork {
-            msm_ntt: [0, 1].map(|line| [gpu_op_count(line, OpKind::Msm), gpu_op_count(line, OpKind::Ntt)]),
+            msm_ntt: [0, 1, 2].map(|line| {
+                [
+                    gpu_op_count(line, OpKind::Msm),
+                    gpu_op_count(line, OpKind::Ntt),
+                ]
+            }),
         }
     }
 }
 
 /// The timed iterations' GPU work (see GPU work in the header): in a gpu or Auto arm,
-/// GPU MSMs and NTTs on the 0.7.x line and none on the 0.8.x line; in the CPU arm, a
+/// GPU MSMs and NTTs on the 0.9.x line and none on the others; in the CPU arm, a
 /// backend never loaded.
 #[cfg(feature = "gpu")]
 fn check_gpu_work(device: &str, before: GpuWork) {
     let after = GpuWork::now();
     eprintln!("  [gpu] timed iterations: {before:?} -> {after:?}");
     if cpu_device(device) {
-        use midnight_proofs_v1::gpu_accel::backend::diag::backend_load_count;
-        assert_eq!(backend_load_count(), 0, "the CPU arm loaded the GPU backend");
+        use midnight_proofs::gpu_accel::backend::diag::backend_load_count;
+        assert_eq!(
+            backend_load_count(),
+            0,
+            "the CPU arm loaded the GPU backend"
+        );
         assert_eq!(
             after,
-            GpuWork { msm_ntt: [[0; 2]; 2] },
+            GpuWork {
+                msm_ntt: [[0; 2]; 3]
+            },
             "the CPU arm did GPU work"
         );
         return;
     }
-    let [msm, ntt] = [0, 1].map(|kind| after.msm_ntt[0][kind] - before.msm_ntt[0][kind]);
+    let [msm, ntt] = [0, 1].map(|kind| after.msm_ntt[2][kind] - before.msm_ntt[2][kind]);
     assert!(
         msm > 0 && ntt > 0,
-        "the 0.7.x line launched {msm} GPU MSMs and {ntt} GPU NTTs: the transaction was not \
+        "the 0.9.x line launched {msm} GPU MSMs and {ntt} GPU NTTs: the transaction was not \
          proved on the GPU"
     );
     assert_eq!(
-        after.msm_ntt[1], before.msm_ntt[1],
-        "the 0.8.x line did GPU work, though every circuit of the transaction is IR V0"
+        after.msm_ntt[..2],
+        before.msm_ntt[..2],
+        "another line did GPU work, though every circuit of the transaction is IR v4"
     );
-}
-
-/// The 0.7.x line's GPU backend, with the MSM / NTT size thresholds that route
-/// each operation under Auto.
-#[cfg(feature = "gpu")]
-fn gpu_backend_info() -> String {
-    midnight_proofs_v1::gpu_accel::backend_info()
 }
 
 /// The sealed tx's Dust balance after its own fee: what it pays minus what it
@@ -396,8 +377,7 @@ struct Proven {
     seed: u64,
     parity_ms: f64,
     prove_ms: f64,
-    /// The ledger's well-formedness check of the sealed tx (part of `parity_ms` only
-    /// in builds without `gpu`).
+    /// The ledger's well-formedness check of the sealed tx.
     check_ms: f64,
     /// The tagged serialization of the sealed tx.
     tx: Vec<u8>,
@@ -475,7 +455,7 @@ async fn prove_tx(seed: u64) -> Proven {
         }
         None => {
             let provider = Recording {
-                inner: LocalProvingProvider {
+                inner: VersionedProvingProvider {
                     rng: prover_rng,
                     params: &*PARAMS,
                     resolver: &*RESOLVER,
@@ -489,17 +469,13 @@ async fn prove_tx(seed: u64) -> Proven {
     let prove_ms = ms_since(t_prove);
 
     let sealed: SealedTx = proven.seal(rng.split());
-    let check = || {
-        let t_check = Instant::now();
-        assert_well_formed(&state, &sealed, format_args!("seed {seed}"));
-        ms_since(t_check)
-    };
-    let check_in_parity = (!PROVER_SELF_VERIFIES).then(check);
     let mut tx_bytes = Vec::new();
     serialize::tagged_serialize(&sealed, &mut tx_bytes).expect("serialize tx");
     let parity_ms = ms_since(t_parity);
 
-    let check_ms = check_in_parity.unwrap_or_else(check);
+    let t_check = Instant::now();
+    assert_well_formed(&state, &sealed, format_args!("seed {seed}"));
+    let check_ms = ms_since(t_check);
     let fee_balance = dust_fee_balance(&state, &sealed);
     let mut erased = Vec::new();
     serialize::tagged_serialize(&sealed.erase_proofs(), &mut erased).expect("serialize tx");
@@ -534,38 +510,31 @@ fn mean(xs: &[f64]) -> f64 {
 }
 
 /// UNTIMED: for each key location that was proven, resolve the exact artifacts the
-/// prover used and report IR tag, IR minor version, k, and which zk stack proves it.
+/// prover used and report the IR tag, which names the pipeline, and k.
 async fn report_circuits(keys: impl IntoIterator<Item = String>) {
-    use transient_crypto::proofs::{KeyLocation, Zkir};
+    use transient_crypto::proofs::KeyLocation;
     for key in keys {
         let material = RESOLVER
             .resolve_key(KeyLocation(key.clone().into()))
             .await
             .expect("resolve_key")
             .expect("key material present");
-        let tag =
-            serialize::peek_tag(&mut std::io::Cursor::new(&material.ir_source)).expect("ir tag");
-        let ir =
-            IrSource::load_from_tagged(std::io::Cursor::new(&material.ir_source)).expect("load ir");
-        let pipeline = match ir.version {
-            IrMinorVersion::V0 | IrMinorVersion::V1 => {
-                "v1: transient-crypto-old -> zk-stdlib 1.x -> midnight-proofs 0.7.x"
-            }
-            _ => "v2: transient-crypto 3 -> zk-stdlib 2.x -> midnight-proofs 0.8.x",
-        };
-        eprintln!(
-            "  [circuit] {key:<24} ir_tag={tag:<22} version={:?} k={} => {pipeline}",
-            ir.version,
-            ir.k()
-        );
+        let (tag, k) = circuit(&material.ir_source);
+        eprintln!("  [circuit] {key:<24} ir_tag={tag:<22} k={k}");
     }
+}
+
+/// The IR tag of a circuit and its k.
+fn circuit(ir_source: &[u8]) -> (String, u8) {
+    let tag = serialize::peek_tag(&mut std::io::Cursor::new(ir_source)).expect("ir tag");
+    (tag, proving_versions::k(ir_source).expect("load ir"))
 }
 
 // ---- BENCH_DUMP / BENCH_EXPECT file: a magic, whether the writing run's prover was
 // deterministic, then per timed iteration its seed, sealed tx, proof-erased tx and
 // (circuit, proof) pairs. Integers are u64 LE; byte strings are length-prefixed. ----
 
-const DUMP_MAGIC: &[u8] = b"midnight-ledger-v9 gpu_benchmark dump v1\n";
+const DUMP_MAGIC: &[u8] = b"midnight-ledger-v10 gpu_benchmark dump v1\n";
 
 fn put_u64(out: &mut Vec<u8>, x: u64) {
     out.extend(x.to_le_bytes());
@@ -667,7 +636,7 @@ async fn check_expected(path: &str, deterministic: bool, runs: &[Proven], cpu_ve
     assert!(
         exact_required || env_u64("BENCH_ALLOW_NONDETERMINISTIC", 0) != 0,
         "BENCH_EXPECT {path}: deterministic prover: this run {deterministic}, expected run \
-         {expected_deterministic}; test builds enable `deterministic-lookups`, so both must \
+         {expected_deterministic}; test builds enable `deterministic-quotient`, so both must \
          reproduce their proof bytes (BENCH_ALLOW_NONDETERMINISTIC=1 compares a \
          non-deterministic run with its proofs erased)"
     );
@@ -778,7 +747,7 @@ async fn real_tx_prove_bench() {
         ),
         None => eprintln!(
             "== real_tx_prove_bench :: device={device} seeds={seed}..={} \
-             warmup={warmup} params_cache={} prover_self_verifies={PROVER_SELF_VERIFIES} ==",
+             warmup={warmup} params_cache={} ==",
             seed + repeat as u64 - 1,
             PARAMS.enabled,
         ),
@@ -804,34 +773,26 @@ async fn real_tx_prove_bench() {
                  (or set MIDNIGHT_DEVICE=cpu for the CPU arm)"
             );
         }
-        let status = zkir_v2::init_gpu_backend()
-            .unwrap_or_else(|failure| panic!("MIDNIGHT_DEVICE={device}: {failure}"));
-        eprintln!("  [gpu] init: {status:?}");
-        assert_eq!(
-            status.v1,
-            zkir_v2::GpuLineStatus::Initialized,
-            "the midnight-proofs 0.7.x line has no GPU support in this build"
-        );
-        // Auto routes each operation by these crossovers; under gpu the MSM window
-        // still follows the calibration.
-        for (line, _, calibration) in status.lines_with_calibration() {
+        #[cfg(feature = "gpu")]
+        {
+            use midnight_ledger::gpu;
+            let calibration = gpu::init_gpu_backend()
+                .unwrap_or_else(|failure| panic!("MIDNIGHT_DEVICE={device}: {failure}"));
+            // Auto routes each operation by these crossovers; under gpu the MSM window
+            // still follows the calibration.
             if let Some(calibration) = calibration {
-                eprintln!("  [gpu] calibration, {line}: {calibration}");
+                eprintln!("  [gpu] calibration: {calibration}");
             }
-        }
-        // Auto keeps operations below these sizes on CPU (by design, not a fallback).
-        if !gpu_device(&device) {
-            #[cfg(feature = "gpu")]
-            eprintln!("  [gpu] Auto: {}", gpu_backend_info());
+            eprintln!("  [gpu] {}", gpu::gpu_backend_info());
         }
     }
 
-    // ---- warmup (UNTIMED): params, converted params + GPU bases, PK_CACHE, verifier ----
+    // ---- warmup (UNTIMED): params + GPU bases, PK_CACHE, verifier ----
     let mut first_warmup = None;
     for j in 0..warmup {
         let run = prove_tx(seed - 1 - j).await;
         eprintln!(
-            "  warmup seed={}: parity {:.1} ms, {PROVE} {:.1} ms",
+            "  warmup seed={}: parity {:.1} ms, prove+self-verify {:.1} ms",
             run.seed, run.parity_ms, run.prove_ms
         );
         first_warmup.get_or_insert(run);
@@ -869,7 +830,7 @@ async fn real_tx_prove_bench() {
     for i in 0..repeat {
         let run = prove_tx(seed + i as u64).await;
         eprintln!(
-            "  iter {i} seed={}: parity {:.1} ms, {PROVE} {:.1} ms ({} bytes)",
+            "  iter {i} seed={}: parity {:.1} ms, prove+self-verify {:.1} ms ({} bytes)",
             run.seed,
             run.parity_ms,
             run.prove_ms,
@@ -882,7 +843,7 @@ async fn real_tx_prove_bench() {
         match &*SERVER {
             None => check_gpu_work(&device, gpu_work_before),
             Some(_) => {
-                use midnight_proofs_v1::gpu_accel::backend::diag::backend_load_count;
+                use midnight_proofs::gpu_accel::backend::diag::backend_load_count;
                 assert_eq!(
                     backend_load_count(),
                     0,
@@ -902,7 +863,7 @@ async fn real_tx_prove_bench() {
     }
     eprintln!(
         "== RESULT device={device_label} params_cache={params_label} parity median={:.1}ms \
-         mean={:.1}ms | {PROVE} median={:.1}ms mean={:.1}ms | wf-check median={:.1}ms | \
+         mean={:.1}ms | prove+self-verify median={:.1}ms mean={:.1}ms | wf-check median={:.1}ms | \
          bytes={:?} jobs/tx={} seeds={seed}..={} ==",
         median(parity.clone()),
         mean(&parity),
@@ -915,7 +876,7 @@ async fn real_tx_prove_bench() {
     );
     for (key, ms) in &per_job {
         eprintln!(
-            "  [job] {key:<24} count={:<3} per-job {PROVE} median={:.1}ms",
+            "  [job] {key:<24} count={:<3} per-job prove+self-verify median={:.1}ms",
             ms.len(),
             median(ms.clone())
         );
@@ -941,12 +902,10 @@ async fn real_tx_prove_bench() {
 }
 
 /// Offline inventory of the built-in circuits shipped in-tree (no keys, no network):
-/// IR tag, IR minor version, k, and which zk stack `LocalProvingProvider` routes
-/// each one to. These are byte-identical to the data provider's
+/// IR tag and k. These are byte-identical to the data provider's
 /// `{zswap,dust}/<static version>/*.bzkir` (same SHA-256 as the `.sha256` pins).
 #[test]
 fn builtin_circuit_inventory() {
-    use transient_crypto::proofs::Zkir;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let circuits = [
         (
@@ -965,21 +924,9 @@ fn builtin_circuit_inventory() {
     ];
     for (key, path) in circuits {
         let bytes = std::fs::read(&path).expect("read in-tree bzkir");
-        let tag = serialize::peek_tag(&mut std::io::Cursor::new(&bytes)).expect("ir tag");
-        let ir = IrSource::load_from_tagged(std::io::Cursor::new(&bytes)).expect("load ir");
-        let legacy = matches!(ir.version, IrMinorVersion::V0 | IrMinorVersion::V1);
-        eprintln!(
-            "  [inventory] {key:<24} ir_tag={tag:<22} version={:?} k={} => {}",
-            ir.version,
-            ir.k(),
-            if legacy {
-                "v1 pipeline (midnight-proofs 0.7.x)"
-            } else {
-                "v2 pipeline (midnight-proofs 0.8.x)"
-            }
-        );
-        // Ledger 9 ships every built-in circuit as legacy IR; if this ever changes,
-        // the benchmark's per-job routing report must cover the 0.8.x line too.
-        assert!(legacy, "{key} is no longer on the legacy (0.7.x) pipeline");
+        let (tag, k) = circuit(&bytes);
+        eprintln!("  [inventory] {key:<24} ir_tag={tag:<22} k={k}");
+        // The benchmark's GPU work is asserted on the 0.9.x line, which proves IR v4.
+        assert_eq!(tag, "ir-source[v4-generic]", "{key}");
     }
 }

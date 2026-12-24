@@ -1,4 +1,4 @@
-[**@midnight/ledger v1.0.2**](../README.md)
+[**@midnight/ledger v1.0.0-rc.2**](../README.md)
 
 ***
 
@@ -136,13 +136,11 @@ static newFromContractOwnedOutput(
 
 Creates a new contract-owned transient, from a given output and its coin.
 
-The [QualifiedShieldedCoinInfo](../type-aliases/QualifiedShieldedCoinInfo.md) should have an `mt_index` of `0`
-
 #### Parameters
 
 ##### coin
 
-[`QualifiedShieldedCoinInfo`](../type-aliases/QualifiedShieldedCoinInfo.md)
+[`ShieldedCoinInfo`](../type-aliases/ShieldedCoinInfo.md)
 
 ##### segment
 

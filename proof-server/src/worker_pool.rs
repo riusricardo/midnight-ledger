@@ -12,8 +12,7 @@
 // limitations under the License.
 
 use actix_web::error::{
-    ErrorBadRequest, ErrorInternalServerError, ErrorPreconditionRequired, ErrorServiceUnavailable,
-    ErrorTooManyRequests,
+    ErrorBadRequest, ErrorInternalServerError, ErrorPreconditionRequired, ErrorTooManyRequests,
 };
 use async_channel::{Receiver, RecvError, Sender, bounded, unbounded};
 use std::collections::HashMap;
@@ -45,10 +44,11 @@ pub enum WorkError {
     CancelledUnexpectedly,
     #[error("task join error")]
     JoinError,
-    /// A GPU operation failed the proof (GPU builds): the server is at fault,
-    /// not the request. The answer names the kind; the cause is in the log.
+    /// A GPU operation failed the proof: the server is at fault, not the
+    /// request. The answer names the kind; the cause is in the log.
+    #[cfg(feature = "gpu")]
     #[error("GPU failure: {}", .0.kind)]
-    GpuFailure(zkir::GpuFailure),
+    GpuFailure(ledger::gpu::GpuFailure),
 }
 
 impl From<WorkError> for actix_web::Error {
@@ -58,8 +58,10 @@ impl From<WorkError> for actix_web::Error {
             e @ WorkError::InternalError(_) => ErrorInternalServerError(e),
             e @ WorkError::CancelledUnexpectedly => ErrorInternalServerError(e),
             e @ WorkError::JoinError => ErrorInternalServerError(e),
+            #[cfg(feature = "gpu")]
             WorkError::GpuFailure(failure) => {
-                use zkir::GpuFailureKind::*;
+                use actix_web::error::ErrorServiceUnavailable;
+                use ledger::gpu::GpuFailureKind::*;
                 let unavailable = matches!(failure.kind, OutOfDeviceMemory | DeviceUnavailable);
                 let e = WorkError::GpuFailure(failure);
                 if unavailable {
@@ -382,17 +384,18 @@ mod tests {
     /// A job's GPU failure is the server's fault: 503 when the GPU has no
     /// memory or cannot be used, 500 otherwise, and the answer names the kind
     /// without the cause (which names the host's device).
+    #[cfg(feature = "gpu")]
     #[test]
     fn a_gpu_failure_answers_a_server_error_naming_its_kind() {
         use actix_web::http::StatusCode;
-        use zkir::GpuFailureKind::*;
+        use ledger::gpu::GpuFailureKind::*;
         for (kind, status) in [
             (OutOfDeviceMemory, StatusCode::SERVICE_UNAVAILABLE),
             (DeviceUnavailable, StatusCode::SERVICE_UNAVAILABLE),
             (Unsupported, StatusCode::INTERNAL_SERVER_ERROR),
             (Other, StatusCode::INTERNAL_SERVER_ERROR),
         ] {
-            let error = WorkError::GpuFailure(zkir::GpuFailure {
+            let error = WorkError::GpuFailure(ledger::gpu::GpuFailure {
                 kind,
                 message: "MSM on CUDA:0: the cause".into(),
             });

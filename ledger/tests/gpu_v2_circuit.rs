@@ -26,7 +26,7 @@
 //! crossovers), and a backend never loaded in CPU mode.
 //!
 //!   MIDNIGHT_PP=<dir of bls_midnight_2p<k>> [MIDNIGHT_DEVICE=gpu|auto|cpu] \
-//!     cargo test --release -p midnight-ledger-v9 --features proving,test-utilities[,gpu] \
+//!     cargo test --release -p midnight-ledger-v10 --features proving,test-utilities[,gpu] \
 //!     --test gpu_v2_circuit -- --nocapture
 #![cfg(any(feature = "gpu", feature = "test-utilities"))]
 
@@ -36,8 +36,8 @@ use std::io::BufReader;
 
 use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
-use transient_crypto::curve::EmbeddedGroupAffine;
-use transient_crypto::proofs::{
+use transient_crypto_3::curve::EmbeddedGroupAffine;
+use transient_crypto_3::proofs::{
     KeyLocation, PARAMS_VERIFIER, ParamsProver, ParamsProverProvider, ProofPreimage, Zkir,
 };
 use zkir_v2::IrSource;
@@ -57,12 +57,24 @@ fn ir() -> String {
     let mut instructions = Vec::new();
     let (mut x, mut next) = (0, 4);
     for i in 0..MULS {
-        instructions.push(format!(r#"{{ "op": "ec_mul", "a_x": {x}, "a_y": {}, "scalar": {} }}"#, x + 1, 2 + i % 2));
+        instructions.push(format!(
+            r#"{{ "op": "ec_mul", "a_x": {x}, "a_y": {}, "scalar": {} }}"#,
+            x + 1,
+            2 + i % 2
+        ));
         (x, next) = (next, next + 2);
     }
     instructions.push(r#"{ "op": "ec_mul_generator", "scalar": 3 }"#.to_string());
-    instructions.push(format!(r#"{{ "op": "ec_add", "a_x": {x}, "a_y": {}, "b_x": {next}, "b_y": {} }}"#, x + 1, next + 1));
-    instructions.push(format!(r#"{{ "op": "transient_hash", "inputs": [{}, {}] }}"#, next + 2, next + 3));
+    instructions.push(format!(
+        r#"{{ "op": "ec_add", "a_x": {x}, "a_y": {}, "b_x": {next}, "b_y": {} }}"#,
+        x + 1,
+        next + 1
+    ));
+    instructions.push(format!(
+        r#"{{ "op": "transient_hash", "inputs": [{}, {}] }}"#,
+        next + 2,
+        next + 3
+    ));
     format!(
         r#"{{ "version": {{ "major": 2, "minor": 2 }}, "num_inputs": 4, "do_communications_commitment": false,
              "instructions": [{}] }}"#,
@@ -74,29 +86,35 @@ struct Params;
 
 impl ParamsProverProvider for Params {
     async fn get_params(&self, k: u8) -> std::io::Result<ParamsProver> {
-        let dir = std::env::var("MIDNIGHT_PP").expect("MIDNIGHT_PP: the directory of bls_midnight_2p<k>");
-        ParamsProver::read(BufReader::new(File::open(format!("{dir}/bls_midnight_2p{k}"))?))
+        let dir =
+            std::env::var("MIDNIGHT_PP").expect("MIDNIGHT_PP: the directory of bls_midnight_2p<k>");
+        ParamsProver::read(BufReader::new(File::open(format!(
+            "{dir}/bls_midnight_2p{k}"
+        ))?))
     }
 }
 
 /// GPU MSMs and GPU NTTs of the 0.8.x line so far.
 #[cfg(feature = "gpu")]
 fn line_work() -> [u64; 2] {
-    use midnight_proofs::gpu_accel::backend::{
+    use midnight_proofs_v2::gpu_accel::backend::{
         diag::{OpKind, gpu_op_count},
         line_id,
     };
-    [gpu_op_count(line_id(), OpKind::Msm), gpu_op_count(line_id(), OpKind::Ntt)]
+    [
+        gpu_op_count(line_id(), OpKind::Msm),
+        gpu_op_count(line_id(), OpKind::Ntt),
+    ]
 }
 
 #[tokio::test]
 async fn v2_circuit_proves_the_cpu_bytes() {
     #[cfg(feature = "gpu")]
-    let device = midnight_proofs::gpu_accel::backend::config::device_type();
+    let device = midnight_proofs_v2::gpu_accel::backend::config::device_type();
     #[cfg(feature = "gpu")]
     eprintln!(
         "[v2-circuit] device={device}: {:?}",
-        zkir_v2::init_gpu_backend().expect("this device mode needs a usable GPU")
+        midnight_ledger_v10::gpu::init_gpu_backend().expect("this device mode needs a usable GPU")
     );
 
     let ir = IrSource::load(ir().as_bytes()).expect("the IR loads");
@@ -115,31 +133,56 @@ async fn v2_circuit_proves_the_cpu_bytes() {
     #[cfg(feature = "gpu")]
     let before = line_work();
     let (proof, pis, _skips) = ir
-        .prove(&mut ChaCha20Rng::from_seed([42; 32]), &Params, pk, &preimage)
+        .prove(
+            &mut ChaCha20Rng::from_seed([42; 32]),
+            &Params,
+            pk,
+            &preimage,
+        )
         .await
         .expect("prove");
     #[cfg(feature = "gpu")]
     let after = line_work();
 
-    vk.verify(&PARAMS_VERIFIER, &proof, pis.into_iter()).expect("the verifying key accepts the proof");
-    let digest = blake2b_simd::Params::new().hash_length(32).hash(&proof.0).to_hex();
-    eprintln!("[v2-circuit] k={} proof {} bytes, blake2b {}", ir.k(), proof.0.len(), digest.as_str());
-    assert_eq!(digest.as_str(), PROOF_BLAKE2B, "the proof bytes differ from the CPU's");
+    vk.verify(&PARAMS_VERIFIER, &proof, pis.into_iter())
+        .expect("the verifying key accepts the proof");
+    let digest = blake2b_simd::Params::new()
+        .hash_length(32)
+        .hash(&proof.0)
+        .to_hex();
+    eprintln!(
+        "[v2-circuit] k={} proof {} bytes, blake2b {}",
+        ir.k(),
+        proof.0.len(),
+        digest.as_str()
+    );
+    assert_eq!(
+        digest.as_str(),
+        PROOF_BLAKE2B,
+        "the proof bytes differ from the CPU's"
+    );
 
     #[cfg(feature = "gpu")]
-    if device == midnight_proofs::gpu_accel::backend::config::DeviceType::Cpu {
-        use midnight_proofs::gpu_accel::backend::diag::backend_load_count;
+    if device == midnight_proofs_v2::gpu_accel::backend::config::DeviceType::Cpu {
+        use midnight_proofs_v2::gpu_accel::backend::diag::backend_load_count;
         assert_eq!(backend_load_count(), 0, "CPU mode loaded the GPU backend");
     } else {
-        use midnight_proofs::gpu_accel::backend::config::{min_gpu_size, min_ntt_gpu_size};
+        use midnight_proofs_v2::gpu_accel::backend::config::{min_gpu_size, min_ntt_gpu_size};
         let [msm, ntt] = [0, 1].map(|i| after[i] - before[i]);
         // Auto routes by the crossovers this machine measured; forced GPU mode always.
-        use midnight_proofs::gpu_accel::backend::config::DeviceType;
-        let routed = device == DeviceType::Gpu || 1usize << ir.k() >= min_gpu_size().max(min_ntt_gpu_size());
+        use midnight_proofs_v2::gpu_accel::backend::config::DeviceType;
+        let routed =
+            device == DeviceType::Gpu || 1usize << ir.k() >= min_gpu_size().max(min_ntt_gpu_size());
         if routed {
-            assert!(msm > 0 && ntt > 0, "the 0.8.x line launched {msm} GPU MSMs and {ntt} GPU NTTs");
+            assert!(
+                msm > 0 && ntt > 0,
+                "the 0.8.x line launched {msm} GPU MSMs and {ntt} GPU NTTs"
+            );
         } else {
-            eprintln!("[v2-circuit] k={} is below this machine's crossovers: Auto proves it on the CPU", ir.k());
+            eprintln!(
+                "[v2-circuit] k={} is below this machine's crossovers: Auto proves it on the CPU",
+                ir.k()
+            );
         }
     }
 }

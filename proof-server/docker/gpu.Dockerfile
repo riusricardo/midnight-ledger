@@ -127,6 +127,7 @@ ARG LEDGER_COMMIT=unknown
 ARG BACKEND_COMMIT=unknown
 ARG PROOFS_V1_COMMIT=unknown
 ARG PROOFS_V2_COMMIT=unknown
+ARG PROOFS_V3_COMMIT=unknown
 LABEL org.opencontainers.image.title="midnight-proof-server-gpu" \
       org.opencontainers.image.description="Midnight proof server with CUDA acceleration (run with --gpus all)" \
       org.opencontainers.image.version="${VERSION}" \
@@ -134,5 +135,6 @@ LABEL org.opencontainers.image.title="midnight-proof-server-gpu" \
       org.opencontainers.image.source="https://github.com/riusricardo/midnight-ledger" \
       midnight.gpu.backend.commit="${BACKEND_COMMIT}" \
       midnight.gpu.proofs-0.7.commit="${PROOFS_V1_COMMIT}" \
-      midnight.gpu.proofs-0.8.commit="${PROOFS_V2_COMMIT}"
+      midnight.gpu.proofs-0.8.commit="${PROOFS_V2_COMMIT}" \
+      midnight.gpu.proofs-0.9.commit="${PROOFS_V3_COMMIT}"
 ENTRYPOINT ["/usr/local/bin/proof-server-entrypoint"]

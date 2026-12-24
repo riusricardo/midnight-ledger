@@ -20,15 +20,12 @@ use actix_web::web::{self, Data};
 use actix_web::{App, HttpServer};
 use std::sync::Arc;
 
-use crate::endpoints::{
-    check, fetch_k, get_k, health, proof_versions, prove, prove_transaction, ready, version,
-};
+use crate::endpoints::{check, fetch_k, get_k, health, proof_versions, prove, ready, version};
 use crate::worker_pool::WorkerPool;
 
 pub mod endpoints;
 #[cfg(feature = "gpu")]
 pub mod params_cache;
-pub mod versioned_ir;
 pub mod worker_pool;
 
 pub fn server(port: u16, fetch_params: bool, pool: WorkerPool) -> std::io::Result<(Server, u16)> {
@@ -36,7 +33,6 @@ pub fn server(port: u16, fetch_params: bool, pool: WorkerPool) -> std::io::Resul
     let http_server = HttpServer::new(move || {
         let app = App::new()
             .app_data(Data::new(pool.clone()))
-            .service(prove_transaction)
             .service(prove)
             .service(check)
             .service(get_k)
