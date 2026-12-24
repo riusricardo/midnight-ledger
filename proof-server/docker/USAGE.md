@@ -2,8 +2,9 @@
 
 `ricardomnf/midnight-proof-server-gpu` is the Midnight proof server with CUDA acceleration. It is a
 drop-in replacement for upstream's `midnightntwrk/proof-server` of the same version: the same HTTP
-API, command line, environment variables, port and parameter directory. With a GPU it proves on
-the GPU; without one it proves on the CPU like upstream's image.
+API, command line, environment variables, port and parameter directory. It proves on the GPU, and
+on the CPU only when started with `MIDNIGHT_DEVICE=cpu` (then it proves like upstream's image):
+without a usable GPU and without that setting it does not start.
 
 ## Requirements
 
@@ -31,7 +32,7 @@ docker run -d --name midnight-proof-server --restart unless-stopped \
 
 | Part | Why |
 |---|---|
-| `--gpus all` | gives the container the GPU; without it the server proves on the CPU |
+| `--gpus all` | gives the container the GPU; without it the server starts only with `-e MIDNIGHT_DEVICE=cpu` |
 | `--restart unless-stopped` | starts the server again after a crash or a reboot |
 | `-p 6300:6300` | the API port; `-p 8080:6300` publishes it on host port 8080 instead |
 | `proof-server-params` volume | keeps the downloaded public parameters and proving keys across containers |
@@ -89,8 +90,8 @@ and NVIDIA's Windows driver gives WSL 2 the GPU. Windows has not been tested wit
 The container sees the CPUs and memory WSL 2 gives its virtual machine (set in
 `%UserProfile%\.wslconfig`), so `--num-workers auto` counts those.
 
-On macOS, Docker has no access to NVIDIA GPUs: the image runs there on the CPU (the `linux/arm64`
-image on Apple silicon).
+On macOS, Docker has no access to NVIDIA GPUs: the image runs there on the CPU, with
+`-e MIDNIGHT_DEVICE=cpu` (the `linux/arm64` image on Apple silicon).
 
 ## Check that it runs on the GPU
 
@@ -105,17 +106,22 @@ docker logs midnight-proof-server 2>&1 | grep -E 'GPU|calibration|Proof workers'
 A start on the GPU logs, for both proof lines (`midnight-proofs 0.7.x` and `0.8.x`):
 
 ```
-GPU proving backend for midnight-proofs 0.7.x (IR V0/V1) initialized (warm-up ...)
+GPU proving backend for midnight-proofs 0.7.x (IR V0/V1) initialized
 GPU calibration for midnight-proofs 0.7.x (IR V0/V1): calibrated: MSM crossover K.., NTT crossover K..
 ...
 Proof workers: N (auto: one per available CPU, N available)
 ```
 
-While it proves, `nvidia-smi` on the host lists the server's process. A GPU operation that fails
-runs on the CPU instead and logs a `GPU-FALLBACK` line:
+While it proves, `nvidia-smi` on the host lists the server's process.
+
+Nothing is proved on the CPU in place of the GPU. Without a usable GPU the server logs
+`GPU proving cannot start: ...` (the device, the cause and the CPU setting) and exits before it
+listens. A GPU operation that fails while proving fails its proof: the request is answered with
+HTTP 503 (the GPU is out of memory or gone) or 500, the body names the kind of failure, and the
+log has the cause:
 
 ```bash
-docker logs midnight-proof-server 2>&1 | grep -c GPU-FALLBACK     # 0 when all is well
+docker logs midnight-proof-server 2>&1 | grep -c "failed on the GPU"     # 0 when all is well
 ```
 
 ## Day to day
@@ -164,9 +170,8 @@ Each option can also be given as its environment variable (`-e NAME=value`).
 | `--no-fetch-params` | `MIDNIGHT_PROOF_SERVER_NO_FETCH_PARAMS` | off | never download parameters (see below) |
 | `-v`, `--verbose` | `MIDNIGHT_PROOF_SERVER_VERBOSE` | off | debug logging, for troubleshooting |
 | `-p`, `--port` | `MIDNIGHT_PROOF_SERVER_PORT`, else `PORT` | 6300 | the port inside the container |
-| | `MIDNIGHT_DEVICE` | `auto` | `auto`: each operation on the GPU or the CPU by size; `gpu` or `cpu` forces one |
+| | `MIDNIGHT_DEVICE` | `auto` | `auto`: each operation on the GPU or the CPU by size; `gpu` or `cpu` forces one. `auto` and `gpu` need a usable GPU |
 | | `MIDNIGHT_GPU_DEVICE` | 0 | which of the GPUs the container sees |
-| | `MIDNIGHT_GPU_STRICT` | off | `1`: a GPU failure fails the proof, and start-up fails without a usable GPU |
 | | `MIDNIGHT_AUTOTUNE` | on | `0`: built-in calibration; `refresh`: measure at every start |
 | | `MIDNIGHT_PARAM_SOURCE` | `https://srs.midnight.network/` | where parameters are downloaded from |
 
@@ -181,7 +186,7 @@ requests, set a capacity the host's memory can hold.
 ```bash
 --gpus device=1             # give the container only the second GPU (it appears as GPU 0 inside)
 -e MIDNIGHT_GPU_DEVICE=1    # or give it all GPUs and pick one
--e MIDNIGHT_DEVICE=cpu      # prove on the CPU only (or leave out --gpus)
+-e MIDNIGHT_DEVICE=cpu      # prove on the CPU only (the one setting that needs no GPU)
 ```
 
 One server uses one GPU. For several GPUs, run one container per GPU, each with its own
@@ -225,8 +230,8 @@ and `-amd64` / `-arm64` after it selects one. `latest` is the newest build. Pin 
 
 | Symptom | Check |
 |---|---|
-| No `initialized` lines for the GPU, proofs on the CPU | `--gpus all` given? The NVIDIA Container Toolkit installed (`docker info \| grep -i nvidia`)? `docker exec midnight-proof-server nvidia-smi` sees the GPU? |
-| `GPU-FALLBACK` lines | the log line names the operation and the error; a GPU out of memory runs that step on the CPU. Fewer workers or `--params-cache-mib 0` lower the memory in use |
+| The container exits with `GPU proving cannot start` | the line names the cause. `--gpus all` given? The NVIDIA Container Toolkit installed (`docker info \| grep -i nvidia`)? `docker run --rm --gpus all --entrypoint nvidia-smi <image>` sees the GPU? To prove on the CPU, set `-e MIDNIGHT_DEVICE=cpu` |
+| HTTP 503 or 500 from `/prove`, `failed on the GPU` in the log | the log line names the operation and the error. Out of device memory: fewer workers or `--params-cache-mib 0` lower the memory in use |
 | `autotune --show` exits with 2 | no calibration in effect: no GPU visible to the container, or `MIDNIGHT_AUTOTUNE=0` |
 | HTTP 429 from `/prove` | the job queue is full: raise `--job-capacity` or the workers |
 | `/ready` answers 503 | all workers busy and the queue full; it answers 200 again when jobs finish |

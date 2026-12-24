@@ -83,9 +83,8 @@ midnight-transient-crypto = { path = "transient-crypto" }
 # pins the commit of each branch (and of the backend):
 #   v1 line (0.7.x / 0.2.x): branch gpu/proofs-0.7 -- legacy zkir pipeline
 #     (IR V0/V1): Zswap spend/output/sign, Dust spend, compactc's default zkir
-#     2.0. Not the fork's `main`: that lacks the CPU fallbacks this ledger relies
-#     on (GpuLineStatus::Failed, the proof server's start-up warning), so a batch
-#     commit there panics where the GPU is unusable.
+#     2.0. Not the fork's `main`: that lacks the GPU failure this ledger reads
+#     (zkir::gpu_failure, the proof server's start-up check).
 midnight-proofs = { git = "https://github.com/riusricardo/midnight-zk", branch = "gpu/proofs-0.7" }
 midnight-curves = { git = "https://github.com/riusricardo/midnight-zk", branch = "gpu/proofs-0.7" }
 #   v2 line (0.8.x / 0.3.x): branch gpu/proofs-0.8 -- current pipeline (IR V2+,

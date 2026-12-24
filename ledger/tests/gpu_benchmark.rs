@@ -76,22 +76,21 @@
 //
 // GPU work, from the backend's process-wide counters: in a gpu or Auto arm the timed
 // iterations must launch GPU MSMs and NTTs through the 0.7.x line and none through the
-// 0.8.x line (every circuit of the transaction is IR V0), and nothing may fall back to
-// the CPU; the CPU arm of a `gpu` build must never load the GPU backend.
+// 0.8.x line (every circuit of the transaction is IR V0); the CPU arm of a `gpu` build
+// must never load the GPU backend. Nothing falls back to the CPU: a GPU operation that
+// fails fails its proof.
 //
 // Backend selection is via environment:
 //   MIDNIGHT_DEVICE = cpu | gpu | (unset => Auto thresholds)
-//     gpu and Auto need a `--features gpu` build: the test initializes the backend
-//     before the warmup, as the proof server does, and panics unless the 0.7.x line
-//     came up. Initialization also makes the autotune calibration effective: it loads
+//     gpu and Auto need a `--features gpu` build and a usable GPU: the test runs the
+//     start-up check before the warmup, as the proof server does, and panics on its
+//     error. Initialization also makes the autotune calibration effective: it loads
 //     the one persisted for this machine, or measures and persists one first
 //     (MIDNIGHT_AUTOTUNE_CACHE relocates the file, MIDNIGHT_AUTOTUNE=0 skips it). gpu
 //     and Auto print where each line's GPU/CPU crossovers come from (calibrated,
 //     env-override, fallback or disabled), so a report shows whether it ran
 //     calibrated; Auto also prints the effective MSM / NTT size thresholds.
 //   ICICLE_BACKEND_INSTALL_DIR = dir with our compiled CUDA .so (gpu/Auto)
-//   MIDNIGHT_GPU_STRICT = 1  => panic on any GPU->CPU failure fallback. Required for
-//     gpu and Auto: without it a failed GPU op silently runs on CPU.
 // Tunables:
 //   BENCH_SEED         (default 24302)  first timed seed; the warmup uses BENCH_SEED-1
 //   BENCH_REPEAT       (default 5)      timed iterations
@@ -128,7 +127,7 @@
 // Run both arms from one `gpu` build (two processes: the backend config is frozen per
 // process), the GPU arm first, then the CPU arm against the GPU dump, which verifies
 // the GPU proofs on CPU (see Byte-exactness):
-//   export MIDNIGHT_LEDGER_TEST_STATIC_DIR="" MIDNIGHT_GPU_STRICT=1 \
+//   export MIDNIGHT_LEDGER_TEST_STATIC_DIR="" \
 //     ICICLE_BACKEND_INSTALL_DIR=~/.local/icicle-backends/ours
 //   MIDNIGHT_DEVICE=gpu BENCH_DUMP=/tmp/gpu.bin \
 //     cargo test --release -p midnight-ledger-v9 --features proving,test-utilities,gpu \
@@ -321,38 +320,28 @@ fn gpu_device(device: &str) -> bool {
     matches!(device.to_lowercase().as_str(), "gpu" | "cuda")
 }
 
-/// Whether `MIDNIGHT_GPU_STRICT` is on, parsed as the GPU backend does.
-fn strict_mode(strict: &str) -> bool {
-    matches!(strict.to_lowercase().as_str(), "1" | "true" | "yes" | "on")
-}
-
 /// This process's GPU work as the backend counts it (process-wide counters, one arm
 /// per process): per proof line (0: midnight-proofs 0.7.x, 1: 0.8.x) the GPU MSMs and
-/// NTTs launched, and the GPU->CPU failure fallbacks.
+/// NTTs launched.
 #[cfg(feature = "gpu")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct GpuWork {
     msm_ntt: [[u64; 2]; 2],
-    fallbacks: u64,
 }
 
 #[cfg(feature = "gpu")]
 impl GpuWork {
     fn now() -> Self {
-        use midnight_proofs_v1::gpu_accel::backend::{
-            config::gpu_fallback_count,
-            diag::{OpKind, gpu_op_count},
-        };
+        use midnight_proofs_v1::gpu_accel::backend::diag::{OpKind, gpu_op_count};
         GpuWork {
             msm_ntt: [0, 1].map(|line| [gpu_op_count(line, OpKind::Msm), gpu_op_count(line, OpKind::Ntt)]),
-            fallbacks: gpu_fallback_count(),
         }
     }
 }
 
 /// The timed iterations' GPU work (see GPU work in the header): in a gpu or Auto arm,
-/// GPU MSMs and NTTs on the 0.7.x line, none on the 0.8.x line and no fallback; in
-/// the CPU arm, a backend never loaded.
+/// GPU MSMs and NTTs on the 0.7.x line and none on the 0.8.x line; in the CPU arm, a
+/// backend never loaded.
 #[cfg(feature = "gpu")]
 fn check_gpu_work(device: &str, before: GpuWork) {
     let after = GpuWork::now();
@@ -362,7 +351,7 @@ fn check_gpu_work(device: &str, before: GpuWork) {
         assert_eq!(backend_load_count(), 0, "the CPU arm loaded the GPU backend");
         assert_eq!(
             after,
-            GpuWork { msm_ntt: [[0; 2]; 2], fallbacks: 0 },
+            GpuWork { msm_ntt: [[0; 2]; 2] },
             "the CPU arm did GPU work"
         );
         return;
@@ -377,7 +366,6 @@ fn check_gpu_work(device: &str, before: GpuWork) {
         after.msm_ntt[1], before.msm_ntt[1],
         "the 0.8.x line did GPU work, though every circuit of the transaction is IR V0"
     );
-    assert_eq!(after.fallbacks, before.fallbacks, "a GPU operation fell back to the CPU");
 }
 
 /// The 0.7.x line's GPU backend, with the MSM / NTT size thresholds that route
@@ -774,7 +762,6 @@ async fn real_tx_prove_bench() {
     let repeat = env_u64("BENCH_REPEAT", 5) as usize;
     let warmup = env_u64("BENCH_WARMUP", 1);
     let device = std::env::var("MIDNIGHT_DEVICE").unwrap_or_else(|_| "auto".into());
-    let strict = std::env::var("MIDNIGHT_GPU_STRICT").unwrap_or_else(|_| "0".into());
     let dump = std::env::var("BENCH_DUMP").ok();
     let expect = std::env::var("BENCH_EXPECT").ok();
     // What the RESULT line names as device and params setting: the server decides both
@@ -790,7 +777,7 @@ async fn real_tx_prove_bench() {
             seed + repeat as u64 - 1,
         ),
         None => eprintln!(
-            "== real_tx_prove_bench :: device={device} strict={strict} seeds={seed}..={} \
+            "== real_tx_prove_bench :: device={device} seeds={seed}..={} \
              warmup={warmup} params_cache={} prover_self_verifies={PROVER_SELF_VERIFIES} ==",
             seed + repeat as u64 - 1,
             PARAMS.enabled,
@@ -809,7 +796,7 @@ async fn real_tx_prove_bench() {
     );
 
     // A GPU (or Auto) arm must actually be able to use the GPU: without the feature no
-    // backend is linked and every op silently runs on CPU, even under strict mode.
+    // backend is linked and every op runs on CPU.
     if SERVER.is_none() && !cpu_device(&device) {
         if !cfg!(feature = "gpu") {
             panic!(
@@ -817,20 +804,13 @@ async fn real_tx_prove_bench() {
                  (or set MIDNIGHT_DEVICE=cpu for the CPU arm)"
             );
         }
-        // Without strict mode a GPU op that fails is redone on CPU with only a
-        // [GPU-FALLBACK] line on stderr, and the arm would still report GPU numbers.
-        assert!(
-            strict_mode(&strict),
-            "MIDNIGHT_DEVICE={device} needs MIDNIGHT_GPU_STRICT=1, so that a GPU operation \
-             that fails panics instead of silently running on CPU"
-        );
-        let status = zkir_v2::init_gpu_backend();
+        let status = zkir_v2::init_gpu_backend()
+            .unwrap_or_else(|failure| panic!("MIDNIGHT_DEVICE={device}: {failure}"));
         eprintln!("  [gpu] init: {status:?}");
-        assert!(
-            matches!(status.v1, zkir_v2::GpuLineStatus::Initialized(_)),
-            "the midnight-proofs 0.7.x GPU backend did not initialize ({:?}); see the \
-             [GPU-FALLBACK] / [GPU-WARN] line above",
-            status.v1
+        assert_eq!(
+            status.v1,
+            zkir_v2::GpuLineStatus::Initialized,
+            "the midnight-proofs 0.7.x line has no GPU support in this build"
         );
         // Auto routes each operation by these crossovers; under gpu the MSM window
         // still follows the calibration.

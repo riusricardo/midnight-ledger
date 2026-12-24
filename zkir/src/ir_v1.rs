@@ -557,6 +557,14 @@ impl Relation for IrSource {
 
 type OldProvingError = transient_crypto_old::proofs::ProvingError;
 
+/// The 0.7.x proofs crate's error as this pipeline's proving error: the text
+/// it always had, with the error itself kept as the source, where
+/// [`gpu_failure`](crate::gpu_failure) finds a GPU failure.
+pub(crate) fn prove_error(error: Error) -> OldProvingError {
+    let text = format!("v1 prove: {error}");
+    OldProvingError::new(error).context(text)
+}
+
 /// Converts an old `ProofPreimage` to the current type for use with `IrSource::preprocess`.
 fn preimage_from_v1(
     p: &transient_crypto_old::proofs::ProofPreimage,
@@ -638,7 +646,7 @@ impl transient_crypto_old::proofs::Zkir for IrSource {
                 v1_preproc,
                 rng,
             )
-            .map_err(|e| anyhow::anyhow!("v1 prove: {e}"))?;
+            .map_err(prove_error)?;
 
         let old_pis = v1_pis
             .into_iter()

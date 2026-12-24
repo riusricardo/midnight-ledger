@@ -12,10 +12,25 @@
 // limitations under the License.
 
 //! GPU proving: start-up of the GPU-accelerated midnight-proofs lines
-//! ([`init_gpu_backend`]), their calibration as reported to callers, and the
-//! backend's autotune command ([`autotune_cli`]). Both lines link one instance
-//! of the CUDA backend crate; in a build without `gpu-v1` / `gpu-v2` every
-//! line reports [`GpuLineStatus::NotCompiled`].
+//! ([`init_gpu_backend`]), their calibration as reported to callers, a GPU
+//! failure as a proof's caller sees it ([`GpuFailure`], [`gpu_failure`]), and
+//! the backend's autotune command ([`autotune_cli`]). Both lines link one
+//! instance of the CUDA backend crate; in a build without `gpu-v1` / `gpu-v2`
+//! every line reports [`GpuLineStatus::NotCompiled`].
+//!
+//! The rule the lines prove by: only `MIDNIGHT_DEVICE=cpu` proves on the CPU.
+//! In every other mode a GPU build needs a usable GPU ([`init_gpu_backend`]
+//! says so at start-up), and a GPU operation that fails fails its proof
+//! ([`gpu_failure`] recognizes that error); nothing is computed on the CPU in
+//! its place.
+
+// `line_accel`: the backend's types, reached through a fork that is compiled
+// in. Both forks re-export the one backend crate, so these are the same types
+// on either path.
+#[cfg(all(feature = "gpu-v2", not(feature = "gpu-v1")))]
+use midnight_proofs::gpu_accel as line_accel;
+#[cfg(feature = "gpu-v1")]
+use midnight_proofs_v1::gpu_accel as line_accel;
 
 /// Start-up state of one GPU-accelerated midnight-proofs line, as reported by
 /// [`init_gpu_backend`].
@@ -25,12 +40,92 @@ pub enum GpuLineStatus {
     NotCompiled,
     /// `MIDNIGHT_DEVICE=cpu`: the backend was not touched; the line proves on CPU.
     Skipped,
-    /// The backend loaded and warmed up, taking the given time.
-    Initialized(std::time::Duration),
-    /// The backend did not load, or its warm-up failed; it printed the cause to
-    /// stderr (`[GPU-FALLBACK]` / `[GPU-WARN]`). The line's operations fall back
-    /// to CPU wherever the GPU is unusable (a panic under `MIDNIGHT_GPU_STRICT`).
-    Failed,
+    /// The GPU is usable and the line's warm-up operation succeeded.
+    Initialized,
+}
+
+/// What a GPU failure is, for a caller that has to decide what to tell its own
+/// caller. It comes from the code the device libraries answered, never from a
+/// message's text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuFailureKind {
+    /// The device had no memory for the operation.
+    OutOfDeviceMemory,
+    /// A size, a shape or an argument the GPU operation does not take.
+    Unsupported,
+    /// The GPU cannot be used: no backend, no such device.
+    DeviceUnavailable,
+    /// Any other failure of the device or of its libraries.
+    Other,
+}
+
+impl std::fmt::Display for GpuFailureKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            GpuFailureKind::OutOfDeviceMemory => "out of device memory",
+            GpuFailureKind::Unsupported => "unsupported",
+            GpuFailureKind::DeviceUnavailable => "device unavailable",
+            GpuFailureKind::Other => "device error",
+        })
+    }
+}
+
+/// A GPU failure: why [`init_gpu_backend`] refused to start, or why a proof
+/// failed ([`gpu_failure`]). The proof's input is not at fault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GpuFailure {
+    /// See [`GpuFailureKind`].
+    pub kind: GpuFailureKind,
+    /// The backend's text, for a log: the operation, the device, the cause.
+    pub message: String,
+}
+
+impl std::fmt::Display for GpuFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.kind, self.message)
+    }
+}
+
+impl std::error::Error for GpuFailure {}
+
+#[cfg(any(feature = "gpu-v1", feature = "gpu-v2"))]
+impl From<&line_accel::GpuFailure> for GpuFailure {
+    fn from(failure: &line_accel::GpuFailure) -> Self {
+        use line_accel::ErrorKind;
+        GpuFailure {
+            kind: match failure.kind() {
+                ErrorKind::OutOfDeviceMemory => GpuFailureKind::OutOfDeviceMemory,
+                ErrorKind::Unsupported => GpuFailureKind::Unsupported,
+                ErrorKind::DeviceUnavailable => GpuFailureKind::DeviceUnavailable,
+                ErrorKind::Other => GpuFailureKind::Other,
+            },
+            message: failure.to_string(),
+        }
+    }
+}
+
+/// The GPU failure that failed a proof, if that is what `error` is. Both
+/// proving pipelines return the proofs crate's error as the source of theirs,
+/// and that error carries the backend's failure; this looks for it by type,
+/// along the chain of sources. `None` for every other error (a wrong witness,
+/// a key that does not match, ...) and in a build without GPU support.
+///
+/// A failure of the verifier's GPU operations (forced GPU mode routes them) is
+/// not recognized: the verifying key's `verify` reports every failure as an
+/// invalid proof. The proof fails all the same.
+pub fn gpu_failure(error: &anyhow::Error) -> Option<GpuFailure> {
+    #[cfg(any(feature = "gpu-v1", feature = "gpu-v2"))]
+    {
+        error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<line_accel::GpuFailure>())
+            .map(GpuFailure::from)
+    }
+    #[cfg(not(any(feature = "gpu-v1", feature = "gpu-v2")))]
+    {
+        let _ = error;
+        None
+    }
 }
 
 /// Where a GPU/CPU crossover in effect on a line comes from. The backend's
@@ -45,7 +140,8 @@ pub enum GpuCalibrationSource {
     /// Pinned by `MIDNIGHT_GPU_MIN_K` (MSM) or `MIDNIGHT_NTT_MIN_K` (NTT).
     EnvOverride,
     /// Autotune is on but no calibration is in effect (it could not measure),
-    /// so the backend's built-in default applies.
+    /// so the backend's built-in default applies. Forced GPU mode only, which
+    /// routes by no crossover: in Auto mode this is a start-up error.
     Fallback,
     /// `MIDNIGHT_AUTOTUNE=0`: autotune is off and the built-in default applies.
     Disabled,
@@ -270,22 +366,22 @@ fn effective_source(
     }
 }
 
-/// Eagerly initializes the GPU proving line(s) compiled into this build
-/// (features `gpu-v1` / `gpu-v2`) and reports each line's outcome separately.
-/// Both lines link ONE instance of the CUDA backend crate: the backend load,
-/// the device, the NTT domain and the calibration are process-wide and happen
-/// once, on the first line initialized; the second line's initialization
-/// reaches only the backend's typed layer for its own curves (its warm-up
-/// MSM). The outcome is still per line, as the 0.7.x line proves every
-/// built-in circuit, so one line coming up must not hide the other failing
-/// to warm up.
+/// Checks, once per process, that the GPU proving line(s) compiled into this
+/// build (features `gpu-v1` / `gpu-v2`) can prove in the selected device mode,
+/// and reports each line. Both lines link ONE instance of the CUDA backend
+/// crate, and its start-up check is process-wide: the backend libraries load,
+/// the configured device is selected, a warm-up operation of every compiled
+/// line succeeds, and in Auto mode a calibration is in effect.
+///
+/// An error means this process cannot prove on the GPU: it names the device,
+/// the cause and the CPU mode. A caller that goes on gets the same error from
+/// every proof, so a server exits instead. With `MIDNIGHT_DEVICE=cpu` no GPU
+/// operation is attempted, nothing is initialized and nothing can fail (every
+/// compiled-in line reports [`GpuLineStatus::Skipped`]).
 ///
 /// Call once at process start-up, before any proving, so backend loading,
 /// device selection, warm-up and calibration happen up front rather than
-/// inside the first proof, and a misconfigured GPU deployment surfaces
-/// immediately. With `MIDNIGHT_DEVICE=cpu` no GPU operation is attempted, so
-/// nothing is initialized (every compiled-in line reports
-/// [`GpuLineStatus::Skipped`]).
+/// inside the first proof.
 ///
 /// Calibration: the backend loads its GPU/CPU crossovers once per process, on
 /// the first size check, from the file the autotune persisted for this
@@ -297,14 +393,13 @@ fn effective_source(
 /// line. `MIDNIGHT_AUTOTUNE=0` turns calibration off (built-in defaults;
 /// nothing is measured). `MIDNIGHT_AUTOTUNE=refresh` re-measures once, at that
 /// first load; [`autotune_cli`] with `--refresh` does the same from the
-/// command line. A line that failed to load or warm up is not calibrated, as
-/// timings taken on it would be meaningless.
-pub fn init_gpu_backend() -> GpuInitStatus {
+/// command line.
+pub fn init_gpu_backend() -> Result<GpuInitStatus, GpuFailure> {
     #[cfg(feature = "gpu-v1")]
     let (v1, v1_calibration) = init_gpu_line(
         midnight_proofs_v1::init_gpu_backend,
         gpu_line_calibration!(midnight_proofs_v1),
-    );
+    )?;
     #[cfg(not(feature = "gpu-v1"))]
     let (v1, v1_calibration) = (GpuLineStatus::NotCompiled, None);
     // After the 0.7.x line: the calibration it loaded (once per process) is
@@ -313,33 +408,32 @@ pub fn init_gpu_backend() -> GpuInitStatus {
     let (v2, v2_calibration) = init_gpu_line(
         midnight_proofs::init_gpu_backend,
         gpu_line_calibration!(midnight_proofs),
-    );
+    )?;
     #[cfg(not(feature = "gpu-v2"))]
     let (v2, v2_calibration) = (GpuLineStatus::NotCompiled, None);
-    GpuInitStatus {
+    Ok(GpuInitStatus {
         v1,
         v2,
         v1_calibration,
         v2_calibration,
-    }
+    })
 }
 
-/// Initializes one line and, if it came up, makes its calibration effective.
+/// Runs one line's start-up check (the backend's, which answers once per
+/// process) and reads back its calibration.
 #[cfg(any(feature = "gpu-v1", feature = "gpu-v2"))]
 fn init_gpu_line(
-    line_init: fn() -> Option<std::time::Duration>,
+    line_init: fn() -> Result<(), line_accel::GpuError>,
     calibration: GpuLineCalibration,
-) -> (GpuLineStatus, Option<GpuCalibration>) {
+) -> Result<(GpuLineStatus, Option<GpuCalibration>), GpuFailure> {
     if cpu_device_selected() {
-        return (GpuLineStatus::Skipped, None);
+        return Ok((GpuLineStatus::Skipped, None));
     }
-    match line_init() {
-        Some(warmup) => (
-            GpuLineStatus::Initialized(warmup),
-            Some(calibration.make_effective()),
-        ),
-        None => (GpuLineStatus::Failed, None),
-    }
+    line_init().map_err(|e| GpuFailure::from(&line_accel::GpuFailure::from(e)))?;
+    Ok((
+        GpuLineStatus::Initialized,
+        Some(calibration.make_effective()),
+    ))
 }
 
 /// Whether `MIDNIGHT_DEVICE` selects CPU-only proving, parsed as the GPU
@@ -413,5 +507,66 @@ where
         drop(args);
         eprintln!("{program}: this build has no GPU support (enable the `gpu` feature)");
         2
+    }
+}
+
+#[cfg(all(test, feature = "gpu-v1", feature = "gpu-v2"))]
+mod tests {
+    use super::line_accel::{ErrorKind, GpuFailure as BackendFailure};
+    use super::*;
+
+    const KINDS: [(ErrorKind, GpuFailureKind); 4] = [
+        (
+            ErrorKind::OutOfDeviceMemory,
+            GpuFailureKind::OutOfDeviceMemory,
+        ),
+        (ErrorKind::Unsupported, GpuFailureKind::Unsupported),
+        (
+            ErrorKind::DeviceUnavailable,
+            GpuFailureKind::DeviceUnavailable,
+        ),
+        (ErrorKind::Other, GpuFailureKind::Other),
+    ];
+
+    /// A GPU failure of each kind, in the error each pipeline returns for it:
+    /// the current one converts the proofs crate's error with `?`, the old one
+    /// with `ir_v1::prove_error`.
+    #[test]
+    fn a_gpu_failure_is_found_in_both_pipelines_errors() {
+        for (kind, expected) in KINDS {
+            let failure = || BackendFailure::new(kind, "MSM on CUDA:0: the cause");
+            let current = anyhow::Error::new(midnight_proofs::plonk::Error::Gpu(failure()));
+            let old = crate::ir_v1::prove_error(midnight_proofs_v1::plonk::Error::Gpu(failure()));
+            for (pipeline, error) in [("0.8.x", current), ("0.7.x", old)] {
+                let found = gpu_failure(&error)
+                    .unwrap_or_else(|| panic!("{pipeline}: no GPU failure found in `{error:#}`"));
+                assert_eq!(found.kind, expected, "{pipeline}");
+                assert_eq!(found.message, "MSM on CUDA:0: the cause", "{pipeline}");
+                assert_eq!(
+                    found.to_string(),
+                    format!("{expected}: MSM on CUDA:0: the cause")
+                );
+            }
+        }
+    }
+
+    /// Any other proving error is none, whatever its text says.
+    #[test]
+    fn another_proving_error_is_no_gpu_failure() {
+        let text_only = anyhow::anyhow!("GPU failure: out of device memory");
+        assert_eq!(gpu_failure(&text_only), None);
+        let current = anyhow::Error::new(midnight_proofs::plonk::Error::ConstraintSystemFailure);
+        assert_eq!(gpu_failure(&current), None);
+        let old =
+            crate::ir_v1::prove_error(midnight_proofs_v1::plonk::Error::ConstraintSystemFailure);
+        assert_eq!(gpu_failure(&old), None);
+    }
+
+    /// The old pipeline's error reads as it did before it kept its source.
+    #[test]
+    fn the_old_pipelines_error_keeps_its_text() {
+        let error = midnight_proofs_v1::plonk::Error::ConstraintSystemFailure;
+        let text = format!("v1 prove: {error}");
+        assert_eq!(crate::ir_v1::prove_error(error).to_string(), text);
     }
 }

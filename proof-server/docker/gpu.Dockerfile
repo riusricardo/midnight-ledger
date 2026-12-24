@@ -4,7 +4,7 @@
 # `--features gpu`, and the CUDA backend libraries (riusricardo/midnight-bls12-381-cuda) with SASS for
 # every GPU architecture the CUDA toolkit supports, plus PTX of the newest for the GPUs after it. It
 # runs like upstream's image (flake.nix): the same entrypoint, port, environment and MIDNIGHT_PP; give
-# it the GPU with `docker run --gpus all ...`. Without a GPU it proves on the CPU.
+# it the GPU with `docker run --gpus all ...`. It proves on the CPU only with MIDNIGHT_DEVICE=cpu.
 #
 # Everything compiles in a stage on the build machine's platform: for linux/arm64 it cross-compiles
 # (the aarch64 GNU toolchain, CUDA's SBSA cross libraries, Rust's aarch64 target), so no emulation is

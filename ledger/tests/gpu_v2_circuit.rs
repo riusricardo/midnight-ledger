@@ -22,10 +22,10 @@
 //! rows in value order, so the bytes are reproducible), in every device mode,
 //! and the verifying key must accept the proof. In a `gpu` build the proof
 //! must also have run where the device mode says: GPU MSMs and NTTs on the
-//! 0.8.x line and no fallback in forced GPU and Auto mode (the circuit is above
-//! the crossovers), and a backend never loaded in CPU mode.
+//! 0.8.x line in forced GPU and Auto mode (the circuit is above the
+//! crossovers), and a backend never loaded in CPU mode.
 //!
-//!   MIDNIGHT_PP=<dir of bls_midnight_2p<k>> [MIDNIGHT_DEVICE=gpu|auto|cpu MIDNIGHT_GPU_STRICT=1] \
+//!   MIDNIGHT_PP=<dir of bls_midnight_2p<k>> [MIDNIGHT_DEVICE=gpu|auto|cpu] \
 //!     cargo test --release -p midnight-ledger-v9 --features proving,test-utilities[,gpu] \
 //!     --test gpu_v2_circuit -- --nocapture
 #![cfg(any(feature = "gpu", feature = "test-utilities"))]
@@ -79,15 +79,14 @@ impl ParamsProverProvider for Params {
     }
 }
 
-/// GPU MSMs, GPU NTTs and fallbacks of the 0.8.x line so far.
+/// GPU MSMs and GPU NTTs of the 0.8.x line so far.
 #[cfg(feature = "gpu")]
-fn line_work() -> [u64; 3] {
+fn line_work() -> [u64; 2] {
     use midnight_proofs::gpu_accel::backend::{
-        config::gpu_fallback_count,
         diag::{OpKind, gpu_op_count},
         line_id,
     };
-    [gpu_op_count(line_id(), OpKind::Msm), gpu_op_count(line_id(), OpKind::Ntt), gpu_fallback_count()]
+    [gpu_op_count(line_id(), OpKind::Msm), gpu_op_count(line_id(), OpKind::Ntt)]
 }
 
 #[tokio::test]
@@ -95,7 +94,10 @@ async fn v2_circuit_proves_the_cpu_bytes() {
     #[cfg(feature = "gpu")]
     let device = midnight_proofs::gpu_accel::backend::config::device_type();
     #[cfg(feature = "gpu")]
-    eprintln!("[v2-circuit] device={device}: {:?}", zkir_v2::init_gpu_backend());
+    eprintln!(
+        "[v2-circuit] device={device}: {:?}",
+        zkir_v2::init_gpu_backend().expect("this device mode needs a usable GPU")
+    );
 
     let ir = IrSource::load(ir().as_bytes()).expect("the IR loads");
     let (pk, vk) = ir.v2_keygen(&Params).await.expect("keygen");
@@ -130,8 +132,7 @@ async fn v2_circuit_proves_the_cpu_bytes() {
         assert_eq!(backend_load_count(), 0, "CPU mode loaded the GPU backend");
     } else {
         use midnight_proofs::gpu_accel::backend::config::{min_gpu_size, min_ntt_gpu_size};
-        let [msm, ntt, fallbacks] = [0, 1, 2].map(|i| after[i] - before[i]);
-        assert_eq!(fallbacks, 0, "a GPU operation fell back to the CPU");
+        let [msm, ntt] = [0, 1].map(|i| after[i] - before[i]);
         // Auto routes by the crossovers this machine measured; forced GPU mode always.
         use midnight_proofs::gpu_accel::backend::config::DeviceType;
         let routed = device == DeviceType::Gpu || 1usize << ir.k() >= min_gpu_size().max(min_ntt_gpu_size());

@@ -12,7 +12,8 @@
 // limitations under the License.
 
 use actix_web::error::{
-    ErrorBadRequest, ErrorInternalServerError, ErrorPreconditionRequired, ErrorTooManyRequests,
+    ErrorBadRequest, ErrorInternalServerError, ErrorPreconditionRequired, ErrorServiceUnavailable,
+    ErrorTooManyRequests,
 };
 use async_channel::{Receiver, RecvError, Sender, bounded, unbounded};
 use std::collections::HashMap;
@@ -44,6 +45,10 @@ pub enum WorkError {
     CancelledUnexpectedly,
     #[error("task join error")]
     JoinError,
+    /// A GPU operation failed the proof (GPU builds): the server is at fault,
+    /// not the request. The answer names the kind; the cause is in the log.
+    #[error("GPU failure: {}", .0.kind)]
+    GpuFailure(zkir::GpuFailure),
 }
 
 impl From<WorkError> for actix_web::Error {
@@ -53,6 +58,16 @@ impl From<WorkError> for actix_web::Error {
             e @ WorkError::InternalError(_) => ErrorInternalServerError(e),
             e @ WorkError::CancelledUnexpectedly => ErrorInternalServerError(e),
             e @ WorkError::JoinError => ErrorInternalServerError(e),
+            WorkError::GpuFailure(failure) => {
+                use zkir::GpuFailureKind::*;
+                let unavailable = matches!(failure.kind, OutOfDeviceMemory | DeviceUnavailable);
+                let e = WorkError::GpuFailure(failure);
+                if unavailable {
+                    ErrorServiceUnavailable(e)
+                } else {
+                    ErrorInternalServerError(e)
+                }
+            }
         }
     }
 }
@@ -363,6 +378,35 @@ impl WorkerPool {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// A job's GPU failure is the server's fault: 503 when the GPU has no
+    /// memory or cannot be used, 500 otherwise, and the answer names the kind
+    /// without the cause (which names the host's device).
+    #[test]
+    fn a_gpu_failure_answers_a_server_error_naming_its_kind() {
+        use actix_web::http::StatusCode;
+        use zkir::GpuFailureKind::*;
+        for (kind, status) in [
+            (OutOfDeviceMemory, StatusCode::SERVICE_UNAVAILABLE),
+            (DeviceUnavailable, StatusCode::SERVICE_UNAVAILABLE),
+            (Unsupported, StatusCode::INTERNAL_SERVER_ERROR),
+            (Other, StatusCode::INTERNAL_SERVER_ERROR),
+        ] {
+            let error = WorkError::GpuFailure(zkir::GpuFailure {
+                kind,
+                message: "MSM on CUDA:0: the cause".into(),
+            });
+            assert_eq!(error.to_string(), format!("GPU failure: {kind}"));
+            let response = actix_web::Error::from(error);
+            assert_eq!(response.as_response_error().status_code(), status, "{kind}");
+            assert_eq!(response.to_string(), format!("GPU failure: {kind}"));
+        }
+        let bad_input = actix_web::Error::from(WorkError::BadInput("x".into()));
+        assert_eq!(
+            bad_input.as_response_error().status_code(),
+            StatusCode::BAD_REQUEST
+        );
+    }
 
     #[tokio::test]
     async fn test_worker_pool_basic() {

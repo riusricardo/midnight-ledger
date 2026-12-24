@@ -16,7 +16,7 @@
 //! (every build; without GPU support no line is compiled in and nothing is
 //! logged).
 
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 use zkir::{GpuCalibration, GpuLineStatus};
 
 // The options of GPU builds. (A plain comment: clap would turn a doc comment on a
@@ -63,22 +63,24 @@ pub(crate) fn run_autotune_if_asked() {
 /// GPU builds (`--features gpu`): loads and warms the CUDA backend once, on the
 /// main thread, before the worker pool exists, and makes its calibration
 /// effective (measuring it first if none is persisted for this machine), so the
-/// first proof pays for neither and a misconfigured GPU deployment is visible at
-/// startup.
+/// first proof pays for neither.
+///
+/// Only `MIDNIGHT_DEVICE=cpu` proves on the CPU: in any other mode a GPU build
+/// without a usable GPU could prove nothing, so this logs the backend's error
+/// (the device, the cause, the CPU mode) and exits, before the server listens.
 pub(crate) fn init_backend() {
-    let gpu = zkir::init_gpu_backend();
+    let gpu = zkir::init_gpu_backend().unwrap_or_else(|failure| {
+        error!("GPU proving cannot start: {failure}");
+        std::process::exit(1)
+    });
     for (line, status, calibration) in gpu.lines_with_calibration() {
         match status {
-            GpuLineStatus::Initialized(warmup) => {
-                info!("GPU proving backend for {line} initialized (warm-up {warmup:?})");
+            GpuLineStatus::Initialized => {
+                info!("GPU proving backend for {line} initialized");
                 if let Some(calibration) = calibration {
                     log_gpu_calibration(line, calibration);
                 }
             }
-            GpuLineStatus::Failed => warn!(
-                "GPU proving backend for {line} failed to initialize (cause on stderr); \
-                 its proofs fall back to CPU wherever the GPU is unusable"
-            ),
             GpuLineStatus::Skipped => {
                 info!("MIDNIGHT_DEVICE=cpu: GPU proving backend for {line} not initialized")
             }

@@ -315,8 +315,7 @@ pub(crate) async fn prove(
                         };
 
                         let proof = versioned_ir::prove(ppi, &proving_data.ir_source, &resolver)
-                            .await
-                            .map_err(WorkError::BadInput)?
+                            .await?
                             .0;
 
                         ProofVersioned::V2(proof)
@@ -387,7 +386,12 @@ pub(crate) async fn prove_transaction(
                 tagged_serialize(
                     &tx.prove(provider, &INITIAL_TRANSACTION_COST_MODEL.runtime_cost_model)
                         .await
-                        .map_err(|e| WorkError::BadInput(e.to_string()))?,
+                        .map_err(|e| match e {
+                            ledger::error::TransactionProvingError::Proving(e) => {
+                                versioned_ir::prove_error(e)
+                            }
+                            e => WorkError::BadInput(e.to_string()),
+                        })?,
                     &mut response,
                 )
                 .map_err(|e| WorkError::InternalError(e.to_string()))?;

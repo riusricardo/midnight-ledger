@@ -24,8 +24,8 @@ pub mod ir_v1;
 mod ir_vm;
 
 pub use gpu::{
-    GpuCalibration, GpuCalibrationSource, GpuInitStatus, GpuLineStatus, autotune_cli,
-    gpu_backend_info, init_gpu_backend,
+    GpuCalibration, GpuCalibrationSource, GpuFailure, GpuFailureKind, GpuInitStatus, GpuLineStatus,
+    autotune_cli, gpu_backend_info, gpu_failure, init_gpu_backend,
 };
 pub use ir::{Instruction, IrMinorVersion, IrSource};
 pub use ir_vm::Preprocessed;

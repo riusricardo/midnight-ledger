@@ -33,10 +33,10 @@
 //     for byte.
 //
 // Needs the GPU and the ledger's `gpu` feature (both lines), forced
-// to the GPU under strict mode so that every MSM and NTT is a GPU launch (what
-// the counters count) and a failing one panics instead of running on the CPU.
+// to the GPU so that every MSM and NTT is a GPU launch (what the counters
+// count); a failing one fails its proof.
 // From midnight-ledger-v9/:
-//   export MIDNIGHT_DEVICE=gpu MIDNIGHT_GPU_STRICT=1 \
+//   export MIDNIGHT_DEVICE=gpu \
 //     ICICLE_BACKEND_INSTALL_DIR=~/.local/icicle-backends/ours
 //   cargo test --release -p midnight-ledger-v9 --features gpu \
 //     --test gpu_dual_line -- --test-threads=1 --nocapture
@@ -86,7 +86,6 @@ struct Counters {
     backend_loads: u64,
     ntt_domain_inits: u64,
     calibration_runs: u64,
-    gpu_fallbacks: u64,
     /// GPU operations launched, `[line][kind]`: lines 0 (v02) and 1 (v03);
     /// kinds in `KINDS` order.
     ops: [[u64; 2]; 2],
@@ -98,7 +97,6 @@ macro_rules! read_counters {
             backend_loads: $backend::diag::backend_load_count(),
             ntt_domain_inits: $backend::diag::ntt_domain_init_count(),
             calibration_runs: $backend::diag::calibration_run_count(),
-            gpu_fallbacks: $backend::config::gpu_fallback_count(),
             ops: [0usize, 1].map(|line| KINDS.map(|kind| $backend::diag::gpu_op_count(line, kind))),
         }
     };
@@ -135,8 +133,8 @@ impl Counters {
 
     fn print(&self, label: &str) {
         eprintln!(
-            "   {label}: backend_loads={} ntt_domain_inits={} calibration_runs={} gpu_fallbacks={}",
-            self.backend_loads, self.ntt_domain_inits, self.calibration_runs, self.gpu_fallbacks
+            "   {label}: backend_loads={} ntt_domain_inits={} calibration_runs={}",
+            self.backend_loads, self.ntt_domain_inits, self.calibration_runs
         );
         for line in [0, 1] {
             eprintln!(
@@ -150,11 +148,6 @@ impl Counters {
 /// Whether `MIDNIGHT_DEVICE` forces the GPU, parsed as the GPU backend does.
 fn gpu_device(device: &str) -> bool {
     matches!(device.to_lowercase().as_str(), "gpu" | "cuda")
-}
-
-/// Whether `MIDNIGHT_GPU_STRICT` is on, parsed as the GPU backend does.
-fn strict_mode(strict: &str) -> bool {
-    matches!(strict.to_lowercase().as_str(), "1" | "true" | "yes" | "on")
 }
 
 /// Circuit, BLST verification and the per-line checks, expanded once per
@@ -490,9 +483,9 @@ fn check_one_crate_instance() {
     assert_eq!(ids.1, 1, "the 0.8.x fork must be wired to backend line v03 (id 1)");
 
     // Each line's dispatch answers by type identity for its own curves. (The
-    // other line's types are deliberately not probed: the backend reports a
-    // wrong-line type as a GPU fallback, which is a panic under strict mode;
-    // the forks' `_backend_line_is_this_forks_curves` guards the wiring.)
+    // other line's types are deliberately not probed: the backend panics on a
+    // wrong-line type, a wiring bug; the forks'
+    // `_backend_line_is_this_forks_curves` guards the wiring.)
     assert!(via_v1::is_fq::<midnight_curves_v1::Fq>());
     assert!(via_v1::is_g1_affine::<midnight_curves_v1::G1Affine>());
     assert!(via_v2::is_fq::<midnight_curves::Fq>());
@@ -513,23 +506,17 @@ fn backend_is_one_crate_instance_through_both_forks() {
 #[test]
 fn both_lines_prove_on_one_backend_instance() {
     let device = std::env::var("MIDNIGHT_DEVICE").unwrap_or_else(|_| "auto".into());
-    let strict = std::env::var("MIDNIGHT_GPU_STRICT").unwrap_or_else(|_| "0".into());
     let backend_dir =
         std::env::var("ICICLE_BACKEND_INSTALL_DIR").unwrap_or_else(|_| "<default>".into());
     let cache = std::env::var("MIDNIGHT_AUTOTUNE_CACHE").unwrap_or_else(|_| "<default>".into());
 
-    eprintln!("== gpu_dual_line :: device={device} strict={strict} ks={KS:?} ==");
+    eprintln!("== gpu_dual_line :: device={device} ks={KS:?} ==");
     eprintln!("   backend_dir={backend_dir}");
     eprintln!("   autotune_cache={cache}");
     assert!(
         gpu_device(&device),
         "MIDNIGHT_DEVICE={device}: this test needs MIDNIGHT_DEVICE=gpu, so that every MSM \
          and NTT of both lines is a GPU launch (what the counters it checks count)"
-    );
-    assert!(
-        strict_mode(&strict),
-        "MIDNIGHT_DEVICE={device} needs MIDNIGHT_GPU_STRICT=1, so that a GPU operation \
-         that fails panics instead of silently running on CPU"
     );
 
     check_one_crate_instance();
@@ -541,15 +528,15 @@ fn both_lines_prove_on_one_backend_instance() {
         before_init.backend_loads, 0,
         "the backend was loaded before this test initialized it"
     );
-    let status = zkir_v2::init_gpu_backend();
+    let status = zkir_v2::init_gpu_backend()
+        .unwrap_or_else(|failure| panic!("MIDNIGHT_DEVICE={device}: {failure}"));
     for (line, line_status, calibration) in status.lines_with_calibration() {
-        let zkir_v2::GpuLineStatus::Initialized(warmup) = line_status else {
-            panic!(
-                "the GPU line {line} did not initialize ({line_status:?}); see the \
-                 [GPU-FALLBACK] / [GPU-WARN] line above"
-            );
-        };
-        eprintln!("   {line}: initialized (warm-up {warmup:?})");
+        assert_eq!(
+            line_status,
+            zkir_v2::GpuLineStatus::Initialized,
+            "the line {line} has no GPU support in this build"
+        );
+        eprintln!("   {line}: initialized");
         if let Some(calibration) = calibration {
             eprintln!("   {line}: calibration: {calibration}");
         }
@@ -664,7 +651,6 @@ fn both_lines_prove_on_one_backend_instance() {
         end.calibration_runs <= 1,
         "the lazy calibration must run at most once per process"
     );
-    assert_eq!(end.gpu_fallbacks, 0, "a GPU op fell back to the CPU");
     for line in [0, 1] {
         assert!(end.msm(line) > c0.msm(line), "line {line} launched no MSM in the parallel run");
         assert!(end.ntt(line) > c0.ntt(line), "line {line} launched no NTT in the parallel run");

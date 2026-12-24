@@ -2,7 +2,8 @@
 
 `gpu.Dockerfile` builds the Midnight proof server with CUDA acceleration as a container image that
 behaves like upstream's `midnightntwrk/proof-server`: the same command line, environment variables,
-port and parameter directory. Give it the GPU with `--gpus all`; without one it proves on the CPU.
+port and parameter directory. Give it the GPU with `--gpus all`; it proves on the CPU only with
+`MIDNIGHT_DEVICE=cpu`, and does not start without a usable GPU otherwise.
 
 **Running it: [USAGE.md](USAGE.md)** (start command, checks, calibration, configuration,
 troubleshooting).

@@ -22,13 +22,12 @@
 // Backend is chosen per-process (config is OnceLock-frozen), same as the real-tx bench:
 //   MIDNIGHT_DEVICE   = cpu | gpu | (unset => Auto thresholds)
 //   ICICLE_BACKEND_INSTALL_DIR = ~/.local/icicle-backends/ours   (gpu arm)
-//   MIDNIGHT_GPU_STRICT = 1   (gpu arm: panic on any silent CPU fallback)
 // Unless MIDNIGHT_DEVICE=cpu, a sweep requires the ledger's `gpu` feature (both
-// lines) and MIDNIGHT_GPU_STRICT=1, initializes the
-// build's GPU backends before timing as the proof server does (zkir's
-// init_gpu_backend: every compiled-in line, each with its autotune calibration made
-// effective, measured and persisted first if none matches this machine) and panics if
-// its line did not come up, so a "gpu" table is never CPU numbers. It prints where the
+// lines) and a usable GPU: it runs the start-up check before timing as the proof
+// server does (zkir's init_gpu_backend: every compiled-in line, each with its autotune
+// calibration made effective, measured and persisted first if none matches this
+// machine) and panics on its error; a GPU operation that fails fails its proof, so a
+// "gpu" table is never CPU numbers. It prints where the
 // line's GPU/CPU crossovers come from (calibrated, env-override, fallback or
 // disabled), so a table shows whether it ran calibrated, and under Auto also the
 // line's effective MSM / NTT size thresholds, below which operations stay on CPU by
@@ -46,7 +45,7 @@
 // substring filter that also matches `gpu_ksweep_bench_v2`). The two sweeps also
 // hold a shared lock, so an unfiltered `--ignored` runs them one after the other
 // rather than on parallel test threads contending for the GPU. From midnight-ledger-v9/:
-//   export MIDNIGHT_DEVICE=gpu MIDNIGHT_GPU_STRICT=1 \
+//   export MIDNIGHT_DEVICE=gpu \
 //     ICICLE_BACKEND_INSTALL_DIR=~/.local/icicle-backends/ours
 //   # 0.7.x (Zswap/Dust) line:
 //   cargo test --release -p midnight-ledger-v9 --features proving,test-utilities,gpu \
@@ -95,11 +94,6 @@ fn gpu_device(device: &str) -> bool {
     matches!(device.to_lowercase().as_str(), "gpu" | "cuda")
 }
 
-/// Whether `MIDNIGHT_GPU_STRICT` is on, parsed as the GPU backend does.
-fn strict_mode(strict: &str) -> bool {
-    matches!(strict.to_lowercase().as_str(), "1" | "true" | "yes" | "on")
-}
-
 fn env_usize(key: &str, default: usize) -> usize {
     std::env::var(key)
         .ok()
@@ -121,13 +115,13 @@ macro_rules! ksweep_impl {
         use proofs::{
             circuit::{Layouter, SimpleFloorPlanner, Value},
             plonk::{
-                keygen_pk, keygen_vk, prepare as prepare_plonk_proof, Advice, Circuit, Column,
-                ConstraintSystem, Constraints, Error, Selector,
+                Advice, Circuit, Column, ConstraintSystem, Constraints, Error, Selector, keygen_pk,
+                keygen_vk, prepare as prepare_plonk_proof,
             },
             poly::{
-                commitment::Guard,
-                kzg::{msm::DualMSM, params::ParamsKZG, KZGCommitmentScheme},
                 Rotation,
+                commitment::Guard,
+                kzg::{KZGCommitmentScheme, msm::DualMSM, params::ParamsKZG},
             },
             transcript::{CircuitTranscript, Transcript},
         };
@@ -189,7 +183,10 @@ macro_rules! ksweep_impl {
                     let a2 = vc.query_advice(advice_cols[2], Rotation::cur());
                     let a3 = vc.query_advice(advice_cols[3], Rotation::cur());
                     let a3_next = vc.query_advice(advice_cols[3], Rotation::next());
-                    Constraints::with_selector(selector, vec![a2 - a0.clone() * a1, a3_next - a3 - a0])
+                    Constraints::with_selector(
+                        selector,
+                        vec![a2 - a0.clone() * a1, a3_next - a3 - a0],
+                    )
                 });
                 DomainFillingConfig {
                     advice_cols,
@@ -258,13 +255,10 @@ macro_rules! ksweep_impl {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let device = std::env::var("MIDNIGHT_DEVICE").unwrap_or_else(|_| "auto".into());
-            let strict = std::env::var("MIDNIGHT_GPU_STRICT").unwrap_or_else(|_| "0".into());
-            let backend = std::env::var("ICICLE_BACKEND_INSTALL_DIR")
-                .unwrap_or_else(|_| "<default>".into());
+            let backend =
+                std::env::var("ICICLE_BACKEND_INSTALL_DIR").unwrap_or_else(|_| "<default>".into());
 
-            eprintln!(
-                "== gpu_ksweep_bench [{label}] :: device={device} strict={strict} repeat={repeat} =="
-            );
+            eprintln!("== gpu_ksweep_bench [{label}] :: device={device} repeat={repeat} ==");
             eprintln!("   backend_dir={backend}");
             if !super::cpu_device(&device) {
                 assert!(
@@ -273,21 +267,15 @@ macro_rules! ksweep_impl {
                      (or set MIDNIGHT_DEVICE=cpu for a CPU sweep)",
                     GPU_FEATURE.0
                 );
-                // Without strict mode a GPU op that fails is redone on CPU with only a
-                // [GPU-FALLBACK] line on stderr, and the table would still say gpu.
-                assert!(
-                    super::strict_mode(&strict),
-                    "MIDNIGHT_DEVICE={device} needs MIDNIGHT_GPU_STRICT=1, so that a GPU \
-                     operation that fails panics instead of silently running on CPU"
+                let init = zkir_v2::init_gpu_backend()
+                    .unwrap_or_else(|failure| panic!("MIDNIGHT_DEVICE={device}: {failure}"));
+                let (status, calibration) = line_init(&init);
+                assert_eq!(
+                    status,
+                    zkir_v2::GpuLineStatus::Initialized,
+                    "the {label} line has no GPU support in this build"
                 );
-                let (status, calibration) = line_init(&zkir_v2::init_gpu_backend());
-                let zkir_v2::GpuLineStatus::Initialized(warmup) = status else {
-                    panic!(
-                        "the {label} GPU backend did not initialize ({status:?}); see the \
-                         [GPU-FALLBACK] / [GPU-WARN] line above"
-                    );
-                };
-                eprintln!("   gpu backend initialized (warm-up {warmup:?})");
+                eprintln!("   gpu backend initialized");
                 if let Some(calibration) = calibration {
                     eprintln!("   calibration: {calibration}");
                 }
@@ -313,8 +301,8 @@ macro_rules! ksweep_impl {
                     &DomainFillingCircuit { k, fill_ratio: 0.5 },
                 )
                 .expect("keygen_vk");
-                let pk = keygen_pk(vk, &DomainFillingCircuit { k, fill_ratio: 0.5 })
-                    .expect("keygen_pk");
+                let pk =
+                    keygen_pk(vk, &DomainFillingCircuit { k, fill_ratio: 0.5 }).expect("keygen_pk");
                 let keygen_ms = t.elapsed().as_secs_f64() * 1e3;
 
                 let prove = |rng: &mut ChaCha8Rng| {

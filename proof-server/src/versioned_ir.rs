@@ -18,10 +18,24 @@ use rand::rngs::OsRng;
 #[allow(unused_imports)]
 use serialize::{peek_tag, tagged_deserialize};
 use std::io::Cursor;
-use transient_crypto::proofs::{Proof, ProofPreimage, Zkir};
+use transient_crypto::proofs::{Proof, ProofPreimage, ProvingError, Zkir};
 use zkir as zkir_v2;
 
 use crate::endpoints::prover_params;
+use crate::worker_pool::WorkError;
+
+/// A proving error as its job's error. A GPU failure (GPU builds: nothing
+/// computes a failed GPU operation on the CPU instead) is the server's fault and
+/// keeps its kind; any other proving error is reported as bad input.
+pub(crate) fn prove_error(error: ProvingError) -> WorkError {
+    match zkir_v2::gpu_failure(&error) {
+        Some(failure) => {
+            tracing::error!("a proof failed on the GPU: {failure}");
+            WorkError::GpuFailure(failure)
+        }
+        None => WorkError::BadInput(error.to_string()),
+    }
+}
 
 pub(crate) fn k(request: &[u8]) -> Result<u8, String> {
     let tag = peek_tag(&mut std::io::Cursor::new(request)).map_err(|e| e.to_string())?;
@@ -60,12 +74,13 @@ pub(crate) async fn prove(
     ppi: Arc<ProofPreimage>,
     ir_source: &[u8],
     resolver: &Resolver,
-) -> Result<(Proof, Vec<Option<usize>>), String> {
-    let tag = peek_tag(&mut std::io::Cursor::new(ir_source)).map_err(|e| e.to_string())?;
+) -> Result<(Proof, Vec<Option<usize>>), WorkError> {
+    let bad_input = |e: &dyn std::fmt::Display| WorkError::BadInput(e.to_string());
+    let tag = peek_tag(&mut std::io::Cursor::new(ir_source)).map_err(|e| bad_input(&e))?;
     match tag.as_str() {
         "ir-source[v2]" | "ir-source[v2-generic]" => {
             let ir = zkir_v2::IrSource::load_from_tagged(Cursor::new(ir_source))
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| bad_input(&e))?;
             // Use LocalProvingProvider for v2 IRs to handle V0/V1 backward compat routing.
             use base_crypto::rng::SplittableRng;
             use transient_crypto::proofs::ProvingProvider;
@@ -79,16 +94,33 @@ pub(crate) async fn prove(
                 .split()
                 .prove(&ppi, None)
                 .await
-                .map_err(|e| e.to_string())?;
-            let skips = ppi.check(&ir).map_err(|e| e.to_string())?;
+                .map_err(prove_error)?;
+            let skips = ppi.check(&ir).map_err(|e| bad_input(&e))?;
             Ok((proof, skips))
         }
         "ir-source[v3-generic]" => {
             //let ir_source = tagged_deserialize::<zkir_v3::IrSource>(ir_source).map_err(|e| e.to_string())?;
             ppi.prove::<zkir_v3::IrSource>(OsRng, prover_params(), resolver)
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(prove_error)
         }
-        _ => Err(format!("Unsupported ZKIR tag: '{tag}'")),
+        _ => Err(bad_input(&format!("Unsupported ZKIR tag: '{tag}'"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A proving error that is no GPU failure stays the request's, with its text.
+    #[test]
+    fn another_proving_error_is_bad_input() {
+        let error = prove_error(ProvingError::msg(
+            "the witness does not satisfy the circuit",
+        ));
+        assert_eq!(
+            error,
+            WorkError::BadInput("the witness does not satisfy the circuit".into())
+        );
     }
 }
