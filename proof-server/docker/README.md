@@ -36,7 +36,7 @@ upstream's release does. A later build of a version already published gets its o
 `<version>-<n>`, so that `<version>` keeps meaning what it did:
 
 ```bash
-tag=9.0.2-2
+tag=9.0.2-3
 docker tag proof-server-gpu:9.0.2-amd64 <registry>/<name>:$tag-amd64   # and -arm64
 docker push <registry>/<name>:$tag-amd64                               # and -arm64
 docker buildx imagetools create -t <registry>/<name>:$tag \
