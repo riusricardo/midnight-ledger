@@ -245,7 +245,31 @@ mod health_endpoints {
 mod ready_endpoint {
     use super::common::*;
     use super::test_data::*;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+
+    /// What `/ready` answers while every worker proves and `pending` jobs wait.
+    /// The state is waited for: on a GPU the first proofs can end before a delay
+    /// long enough for the requests to arrive has passed.
+    async fn ready_with_pending(base_url: &str, pending: usize) -> (u16, serde_json::Value) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let response = HTTP_CLIENT
+                .get(format!("{base_url}/ready"))
+                .send()
+                .await
+                .expect("Request failed");
+            let status = response.status().as_u16();
+            let json: serde_json::Value = response.json().await.expect("Failed to parse JSON");
+            if json["jobsProcessing"] == DEFAULT_NUM_WORKERS && json["jobsPending"] == pending {
+                return (status, json);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "never saw {pending} jobs waiting; the last answer: {status} {json}"
+            );
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    }
 
     #[tokio::test]
     async fn reports_correct_job_counts() {
@@ -261,25 +285,16 @@ mod ready_endpoint {
             let body = body.clone();
 
             tokio::spawn(async move { client.post(url).body(body).send().await });
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            // In turn: a job is refused while as many wait as may.
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
 
-        tokio::time::sleep(Duration::from_millis(100)).await;
-
-        let response = HTTP_CLIENT
-            .get(format!("{}/ready", server.base_url()))
-            .send()
-            .await
-            .expect("Request failed");
-
-        let status = response.status();
-        let json: serde_json::Value = response.json().await.expect("Failed to parse JSON");
+        let pending = num_requests - DEFAULT_NUM_WORKERS;
+        let (status, json) = ready_with_pending(&base_url, pending).await;
         log::info!("Ready response: {:#?}", json);
 
         assert_eq!(status, 200);
         assert_eq!(json["status"], "ok");
-        assert_eq!(json["jobsProcessing"], DEFAULT_NUM_WORKERS);
-        assert_eq!(json["jobsPending"], num_requests - DEFAULT_NUM_WORKERS);
 
         stop_server(server).await;
     }
@@ -298,23 +313,15 @@ mod ready_endpoint {
             let body = body.clone();
 
             tokio::spawn(async move { client.post(url).body(body).send().await });
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            // In turn: a job is refused while as many wait as may.
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
 
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let pending = num_requests - DEFAULT_NUM_WORKERS;
+        let (status, json) = ready_with_pending(&base_url, pending).await;
 
-        let response = HTTP_CLIENT
-            .get(format!("{}/ready", server.base_url()))
-            .send()
-            .await
-            .expect("Request failed");
-
-        assert_eq!(response.status(), 503);
-
-        let json: serde_json::Value = response.json().await.expect("Failed to parse JSON");
+        assert_eq!(status, 503);
         assert_eq!(json["status"], "busy");
-        assert_eq!(json["jobsProcessing"], DEFAULT_NUM_WORKERS);
-        assert_eq!(json["jobsPending"], num_requests - DEFAULT_NUM_WORKERS);
 
         stop_server(server).await;
     }
