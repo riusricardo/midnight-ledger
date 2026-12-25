@@ -54,6 +54,14 @@ pub struct IrSource {
 tag_enforcement_test!(IrSource);
 tag_enforcement_test!(ProverKey<IrSource>);
 
+/// A prover key that could not be read, as the proving error of either
+/// pipeline: the cause in its text, and itself kept as the source,
+/// where [`gpu_failure`](crate::gpu_failure) finds a GPU failure.
+pub(crate) fn key_error(cause: anyhow::Error) -> anyhow::Error {
+    let text = format!("Could not init pk: {cause}");
+    cause.context(text)
+}
+
 #[derive(Serializable, Clone)]
 #[tag = "ir-source[v2]"]
 pub(crate) struct OldIrSource {
@@ -148,9 +156,7 @@ impl Zkir for IrSource {
                 )
             }
             IrMinorVersion::V2 => {
-                let inner_pk = pk
-                    .init()
-                    .map_err(|e| anyhow::anyhow!("Could not init pk: {e:?}"))?;
+                let inner_pk = pk.init().map_err(key_error)?;
                 use midnight_zk_stdlib::prove;
                 let params_k = params.get_params(inner_pk.k()).await?;
                 let preproc = self.preprocess(preimage)?;
@@ -686,9 +692,7 @@ impl IrSource {
     ) -> Result<Proof> {
         use midnight_zk_stdlib::prove;
 
-        let inner_pk = pk
-            .init()
-            .map_err(|_| anyhow::anyhow!("Could not init pk"))?;
+        let inner_pk = pk.init().map_err(key_error)?;
 
         let params_k = params.get_params(inner_pk.k()).await?;
         let pis = preproc.pis.clone();

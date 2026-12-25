@@ -632,9 +632,7 @@ impl transient_crypto_old::proofs::Zkir for IrSource {
         let v1_preproc = V1Preprocessed::from_current(&preproc);
         let v1_pis: Vec<OldScalar> = v1_preproc.pis.clone();
 
-        let pk = pk
-            .init()
-            .map_err(|_| anyhow::anyhow!("Could not init pk"))?;
+        let pk = pk.init().map_err(crate::ir::key_error)?;
 
         let params_k = params.get_params(pk.k()).await?;
         let proof =
