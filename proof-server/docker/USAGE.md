@@ -7,10 +7,9 @@ on the CPU only when started with `MIDNIGHT_DEVICE=cpu` (then it proves like ups
 without a usable GPU and without that setting it does not start.
 
 Choose the version by the network's ledger: `10.0.0-rc.2` (and `latest`) is the proof server of the
-Ledger 10 release candidate, `9.0.2-1` that of Ledger 9. The built-in circuits' keys differ between
+Ledger 10 release candidate, `9.0.2-2` that of Ledger 9. The built-in circuits' keys differ between
 the two, so a Ledger 9 network does not accept the Zswap and Dust proofs of a Ledger 10 server: there,
-name `9.0.2-1`, not `latest`. (`9.0.2-1` predates two things this guide says: it proves on the CPU
-when it has no usable GPU, and its `--job-capacity` defaults to 10.)
+name `9.0.2-2`, not `latest`.
 
 ## Requirements
 
@@ -235,7 +234,7 @@ docker run -d --name midnight-proof-server ... ricardomnf/midnight-proof-server-
 
 Use the same `docker run` options as before. The volumes keep the parameters and the calibration.
 Tags: `<version>` (for example `10.0.0-rc.2`) is the build of that upstream release, `<version>-<n>`
-(for example `9.0.2-1`) a later build of the same version with fixes made since; each covers both platforms,
+(for example `9.0.2-2`) a later build of the same version with fixes made since; each covers both platforms,
 and `-amd64` / `-arm64` after it selects one. `latest` is the newest build, of whichever ledger. Pin a tag in production.
 
 ## Troubleshooting
