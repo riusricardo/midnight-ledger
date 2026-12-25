@@ -3174,7 +3174,7 @@ dependencies = [
 [[package]]
 name = "midnight-bls12-381-cuda"
 version = "0.3.1"
-source = "git+https://github.com/riusricardo/midnight-bls12-381-cuda?branch=main#93adbe1814b2b5fada07ff34fb3326ce884b7eca"
+source = "git+https://github.com/riusricardo/midnight-bls12-381-cuda?branch=main#f53e875f454feba4c8201474cfe640cd5505a1a6"
 dependencies = [
  "ff 0.13.1",
  "group 0.13.0",
@@ -3260,7 +3260,7 @@ dependencies = [
 [[package]]
 name = "midnight-curves"
 version = "0.2.1"
-source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.7#04f64de901a75a911bedf66faefb1751af204337"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.7#49644533bb43469aaa85472cc3fd1a820acf05ba"
 dependencies = [
  "bitvec",
  "blst",
@@ -3286,7 +3286,7 @@ dependencies = [
 [[package]]
 name = "midnight-curves"
 version = "0.3.1"
-source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.8#d7c06b1725bccdeb99cf42f911987be7abe5cb60"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.8#aa17c382165c1386c96b8f3e9ed3177d150c1eb2"
 dependencies = [
  "bitvec",
  "blst",
@@ -3545,7 +3545,7 @@ dependencies = [
 [[package]]
 name = "midnight-proofs"
 version = "0.7.3"
-source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.7#04f64de901a75a911bedf66faefb1751af204337"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.7#49644533bb43469aaa85472cc3fd1a820acf05ba"
 dependencies = [
  "blake2b_simd",
  "ff 0.13.1",
@@ -3567,7 +3567,7 @@ dependencies = [
 [[package]]
 name = "midnight-proofs"
 version = "0.8.2"
-source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.8#d7c06b1725bccdeb99cf42f911987be7abe5cb60"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.8#aa17c382165c1386c96b8f3e9ed3177d150c1eb2"
 dependencies = [
  "blake2b_simd",
  "ff 0.13.1",
