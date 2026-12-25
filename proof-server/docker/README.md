@@ -36,11 +36,11 @@ upstream's release does. A later build of a version already published gets its o
 `<version>-<n>`, so that `<version>` keeps meaning what it did:
 
 ```bash
-version=10.0.0-rc.2
-docker tag proof-server-gpu:$version-amd64 <registry>/<name>:$version-amd64   # and -arm64
-docker push <registry>/<name>:$version-amd64                                  # and -arm64
-docker buildx imagetools create -t <registry>/<name>:$version -t <registry>/<name>:latest \
-  <registry>/<name>:$version-amd64 <registry>/<name>:$version-arm64
+tag=10.0.0-rc.2-1
+docker tag proof-server-gpu:10.0.0-rc.2-amd64 <registry>/<name>:$tag-amd64   # and -arm64
+docker push <registry>/<name>:$tag-amd64                                     # and -arm64
+docker buildx imagetools create -t <registry>/<name>:$tag -t <registry>/<name>:latest \
+  <registry>/<name>:$tag-amd64 <registry>/<name>:$tag-arm64
 ```
 
 ## Provenance
