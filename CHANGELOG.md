@@ -6,6 +6,8 @@ with `zswap` being tracked in [Changelog Zswap](./CHANGELOG_zswap.md).
 
 ## Unreleased
 
+- fix: `ledger`, `ledger-wasm`, `zswap` and `onchain-state` require `transient-crypto` 2.x at `^2.2.1` (as `transient-crypto-old`), which rejects malformed V2 verifier keys instead of panicking.
+
 ## Ledger 9.1.0.2
 
 Promotes `9.1.0.2-rc.0`, shipping `ledger-wasm` `1.0.2`,
