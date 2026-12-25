@@ -19,12 +19,15 @@
 //! converted instance for IR V0/V1, the SRS bases uploaded to the device), so a
 //! new instance per job redid that work for every proof. This cache keeps the
 //! instances of the most recently used `k` while their bases fit a byte budget
-//! (`--params-cache-mib`): a parameter set larger than the budget is still read
-//! for every job, and a budget of zero turns the cache off. Evicting an instance
+//! (`--params-cache-mib`); a budget of zero keeps none. Evicting an instance
 //! releases it (and what was derived from it) once the proofs using it finish.
+//! Until then the proofs that start with the same `k` share it, as they share a
+//! parameter set larger than the budget: such a set is read again only when no
+//! proof is using it, and its bases are on the device once, not once a worker.
 
+use std::any::Any;
 use std::io;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use transient_crypto::proofs::{ParamsProver, ParamsProverProvider};
 
@@ -57,13 +60,17 @@ pub(crate) static PROVER_PARAMS: ParamsCache = ParamsCache {
     entries: Mutex::new(Lru::new()),
 };
 
+/// What a [`ParamsProver`] shares, without its type, which this crate has no
+/// other need to name.
+type Instance = dyn Any + Send + Sync;
+
 /// Recently used prover parameters, by `k`, within the byte budget.
 pub(crate) struct ParamsCache {
-    entries: Mutex<Lru<ParamsProver>>,
+    entries: Mutex<Lru<Instance>>,
 }
 
 impl ParamsCache {
-    fn entries(&self) -> MutexGuard<'_, Lru<ParamsProver>> {
+    fn entries(&self) -> MutexGuard<'_, Lru<Instance>> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -71,14 +78,20 @@ impl ParamsCache {
 impl ParamsProverProvider for ParamsCache {
     async fn get_params(&self, k: u8) -> io::Result<ParamsProver> {
         if let Some(params) = self.entries().get(k) {
-            return Ok(params);
+            return Ok(params_of(params));
         }
         // Loaded without the lock held. Two workers missing the same `k` at once
         // both load it, and both go on with the instance recorded first.
         let params = PUBLIC_PARAMS.get_params(k).await?;
         let bytes = params_bytes(&params);
-        Ok(self.entries().insert(k, params, bytes, budget_bytes()))
+        let params = self.entries().insert(k, params.0, bytes, budget_bytes());
+        Ok(params_of(params))
     }
+}
+
+/// The parameters of an instance the cache holds.
+fn params_of(instance: Arc<Instance>) -> ParamsProver {
+    ParamsProver(instance.downcast().expect("an instance is a parameter set"))
 }
 
 /// The host memory of a parameter set's bases: the coefficient and the Lagrange
@@ -87,23 +100,32 @@ fn params_bytes(params: &ParamsProver) -> u64 {
     2 * std::mem::size_of_val(params.as_ref().g_lagrange()) as u64
 }
 
-/// Entries by `k`, least recently used first, within a byte budget.
-struct Lru<V> {
-    entries: Vec<(u8, V, u64)>,
+/// Entries by `k`, least recently used first, within a byte budget, and what is
+/// alive without being one: a value above the budget, or evicted, that a caller
+/// still holds.
+struct Lru<T: ?Sized> {
+    entries: Vec<(u8, Arc<T>, u64)>,
     used: u64,
+    /// The value last handed out for each `k`.
+    live: Vec<(u8, Weak<T>)>,
 }
 
-impl<V: Clone> Lru<V> {
+impl<T: ?Sized> Lru<T> {
     const fn new() -> Self {
         Self {
             entries: Vec::new(),
             used: 0,
+            live: Vec::new(),
         }
     }
 
-    /// The value recorded for `k`, which becomes the most recently used.
-    fn get(&mut self, k: u8) -> Option<V> {
-        let position = self.entries.iter().position(|(key, ..)| *key == k)?;
+    /// The value recorded for `k`, which becomes the most recently used, or the
+    /// one a caller still holds.
+    fn get(&mut self, k: u8) -> Option<Arc<T>> {
+        let Some(position) = self.entries.iter().position(|(key, ..)| *key == k) else {
+            let (_, live) = self.live.iter().find(|(key, _)| *key == k)?;
+            return live.upgrade();
+        };
         let entry = self.entries.remove(position);
         let value = entry.1.clone();
         self.entries.push(entry);
@@ -111,13 +133,15 @@ impl<V: Clone> Lru<V> {
     }
 
     /// Records `value`, `bytes` large, for `k`, and returns the value to use: the
-    /// one already recorded for `k`, if another caller recorded one first, so that
-    /// every caller shares one instance; otherwise `value`, recorded unless it alone
+    /// one already recorded or alive for `k`, if another caller came first, so that
+    /// every caller shares one instance; otherwise `value`, kept unless it alone
     /// exceeds `budget`, after evicting the least recently used entries to make room.
-    fn insert(&mut self, k: u8, value: V, bytes: u64, budget: u64) -> V {
+    fn insert(&mut self, k: u8, value: Arc<T>, bytes: u64, budget: u64) -> Arc<T> {
         if let Some(recorded) = self.get(k) {
             return recorded;
         }
+        self.live.retain(|(key, _)| *key != k);
+        self.live.push((k, Arc::downgrade(&value)));
         if bytes > budget {
             return value;
         }
@@ -134,7 +158,9 @@ impl<V: Clone> Lru<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Lru, budget_bytes, bytes_of_mib, params_bytes, set_budget_mib};
+    use super::{
+        Instance, Lru, budget_bytes, bytes_of_mib, params_bytes, params_of, set_budget_mib,
+    };
     use crate::endpoints::PUBLIC_PARAMS;
     use std::sync::Arc;
     use transient_crypto::proofs::ParamsProverProvider;
@@ -169,6 +195,17 @@ mod tests {
         assert_eq!(params_bytes(&params), 2 * (1u64 << k) * point);
     }
 
+    /// What the cache holds is the instance the provider made, not a copy.
+    #[tokio::test]
+    async fn an_instance_is_the_parameters_it_came_from() {
+        let params = PUBLIC_PARAMS
+            .get_params(10)
+            .await
+            .expect("params for k = 10");
+        let instance: Arc<Instance> = params.0.clone();
+        assert!(Arc::ptr_eq(&params_of(instance).0, &params.0));
+    }
+
     #[test]
     fn a_value_of_exactly_the_budget_is_cached() {
         let mut lru = Lru::new();
@@ -183,7 +220,7 @@ mod tests {
         assert_eq!(lru.used, 100);
     }
 
-    fn keys(lru: &Lru<Arc<u8>>) -> Vec<u8> {
+    fn keys(lru: &Lru<u8>) -> Vec<u8> {
         lru.entries.iter().map(|(k, ..)| *k).collect()
     }
 
@@ -213,6 +250,7 @@ mod tests {
         lru.insert(17, Arc::new(17), 70, 100);
         assert_eq!(keys(&lru), [16, 17]);
         assert_eq!(lru.used, 100);
+        // Nobody holds it, so it is gone.
         assert!(lru.get(14).is_none());
     }
 
@@ -225,9 +263,33 @@ mod tests {
             &lru.insert(24, large.clone(), 101, 100),
             &large
         ));
-        assert!(lru.get(24).is_none());
         // Nothing was evicted for it.
         assert_eq!(keys(&lru), [13]);
+        // The callers that come while it is in use share it, whether they ask
+        // before they load or after.
+        assert!(Arc::ptr_eq(&lru.get(24).expect("in use"), &large));
+        assert!(Arc::ptr_eq(&lru.insert(24, Arc::new(24), 101, 100), &large));
+        // The cache does not keep it.
+        drop(large);
+        assert!(lru.get(24).is_none());
+        let next = Arc::new(24);
+        assert!(Arc::ptr_eq(&lru.insert(24, next.clone(), 101, 100), &next));
+        assert!(Arc::ptr_eq(&lru.get(24).expect("in use"), &next));
+        assert_eq!(lru.used, 30);
+    }
+
+    /// An evicted value that a proof still uses is not loaded a second time, and
+    /// does not come back into the cache.
+    #[test]
+    fn an_evicted_value_in_use_is_shared() {
+        let mut lru = Lru::new();
+        let held = lru.insert(13, Arc::new(13), 60, 100);
+        lru.insert(14, Arc::new(14), 60, 100);
+        assert_eq!(keys(&lru), [14]);
+        assert!(Arc::ptr_eq(&lru.get(13).expect("in use"), &held));
+        assert_eq!((keys(&lru), lru.used), (vec![14], 60));
+        drop(held);
+        assert!(lru.get(13).is_none());
     }
 
     #[test]
@@ -236,6 +298,7 @@ mod tests {
         for k in [13, 14] {
             let value = Arc::new(k);
             assert!(Arc::ptr_eq(&lru.insert(k, value.clone(), 1, 0), &value));
+            drop(value);
             assert!(lru.get(k).is_none());
         }
         assert_eq!(lru.used, 0);

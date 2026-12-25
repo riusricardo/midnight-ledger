@@ -25,7 +25,7 @@ use zkir::{GpuCalibration, GpuLineStatus};
 #[derive(clap::Args, Debug)]
 pub(crate) struct GpuArgs {
     /// Prover parameters kept in memory between proofs, in MiB of base points: the
-    /// most recently used sizes that fit (0 reads them again for every proof).
+    /// most recently used sizes that fit (0 keeps none).
     #[arg(
         long,
         default_value_t = midnight_proof_server::params_cache::DEFAULT_PARAMS_CACHE_MIB,
