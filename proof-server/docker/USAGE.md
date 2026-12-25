@@ -177,7 +177,7 @@ Each option can also be given as its environment variable (`-e NAME=value`).
 | `--num-workers` | `MIDNIGHT_PROOF_SERVER_NUM_WORKERS` | `auto` | proofs proved at once; `auto` is one per CPU available to the container (at least 2) |
 | `--job-capacity` | `MIDNIGHT_PROOF_SERVER_JOB_CAPACITY` | `auto` | requests that may wait for a worker; more are refused with HTTP 429. `auto` is 8 per worker and at least 10; a number is used as given (0: no limit) |
 | `--job-timeout` | `MIDNIGHT_PROOF_SERVER_JOB_TIMEOUT` | 600 | seconds a job may take |
-| `--params-cache-mib` | `MIDNIGHT_PROOF_SERVER_PARAMS_CACHE_MIB` | 512 | prover parameters kept in memory between proofs (0: read them for every proof) |
+| `--params-cache-mib` | `MIDNIGHT_PROOF_SERVER_PARAMS_CACHE_MIB` | 512 | prover parameters kept in memory between proofs (0: none; proofs running at once share them all the same) |
 | `--no-fetch-params` | `MIDNIGHT_PROOF_SERVER_NO_FETCH_PARAMS` | off | never download parameters (see below) |
 | `-v`, `--verbose` | `MIDNIGHT_PROOF_SERVER_VERBOSE` | off | debug logging, for troubleshooting |
 | `-p`, `--port` | `MIDNIGHT_PROOF_SERVER_PORT`, else `PORT` | 6300 | the port inside the container |
