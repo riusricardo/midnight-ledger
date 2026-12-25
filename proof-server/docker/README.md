@@ -36,11 +36,14 @@ upstream's release does. A later build of a version already published gets its o
 `<version>-<n>`, so that `<version>` keeps meaning what it did:
 
 ```bash
-docker tag proof-server-gpu:9.0.2-amd64 <registry>/<name>:9.0.2-amd64   # and -arm64
-docker push <registry>/<name>:9.0.2-amd64                               # and -arm64
-docker buildx imagetools create -t <registry>/<name>:9.0.2 -t <registry>/<name>:latest \
-  <registry>/<name>:9.0.2-amd64 <registry>/<name>:9.0.2-arm64
+tag=9.0.2-2
+docker tag proof-server-gpu:9.0.2-amd64 <registry>/<name>:$tag-amd64   # and -arm64
+docker push <registry>/<name>:$tag-amd64                               # and -arm64
+docker buildx imagetools create -t <registry>/<name>:$tag \
+  <registry>/<name>:$tag-amd64 <registry>/<name>:$tag-arm64
 ```
+
+`latest` is the newest ledger's image, so a Ledger 9 build does not move it.
 
 ## Provenance
 

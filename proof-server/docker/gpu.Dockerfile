@@ -62,6 +62,12 @@ RUN set -eu; { \
       'set(CMAKE_C_COMPILER aarch64-linux-gnu-gcc)' 'set(CMAKE_CXX_COMPILER aarch64-linux-gnu-g++)' \
       'set(CMAKE_CUDA_HOST_COMPILER aarch64-linux-gnu-g++)' > /opt/aarch64.cmake
 
+# ICICLE's crates build side by side into one install directory, and one that starts after another has
+# installed Taskflow there links Taskflow's package, whose `-latomic` makes the libraries ask for
+# libatomic.so.1: nothing in them uses it, and the runtime image does not have it. With only the
+# static archive to find, `-latomic` adds nothing, whichever crate comes first.
+RUN ls /usr/lib/gcc*/*/*/libatomic.a && find /usr/lib/gcc* -name libatomic.so -delete
+
 # Cargo reaches the private backend through git, rewritten to the bare clone in the build context.
 COPY --from=backend-git / /backend.git
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
@@ -88,6 +94,16 @@ RUN set -eu; \
     "$src/bls12-381/build.sh" --arch all --install-dir /out/backend; \
     grep -qx "commit=$rev" /out/backend/BUILD_INFO; \
     grep -qx 'library_sources_clean=yes' /out/backend/BUILD_INFO
+
+# Every library these files ask the loader for is among them or in the runtime image. (For arm64 the
+# build machine cannot start the server to find out.)
+RUN set -eu; \
+    needed=$(find /out -type f \( -name '*.so' -o -name midnight-proof-server \) -exec readelf -d {} + \
+      | sed -n 's/.*(NEEDED).*\[\(.*\)\].*/\1/p' | sort -u); \
+    test -n "$needed"; \
+    missing=$(printf '%s\n' $needed | grep -vxE \
+      'libicicle_[a-z0-9_]+\.so|lib(stdc\+\+|m|c)\.so\.6|libgcc_s\.so\.1|ld-linux-[a-z0-9_-]+\.so\.[0-9]+' || true); \
+    test -z "$missing" || { echo "needed, but not in the runtime image: $missing" >&2; exit 1; }
 
 # What the image was built from, beside the backend's own BUILD_INFO; and the runtime's writable dirs.
 ARG TARGETPLATFORM
