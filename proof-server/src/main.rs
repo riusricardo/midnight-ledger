@@ -20,9 +20,8 @@ use futures::future::join;
 use ledger::dust::DustResolver;
 use ledger::prove::Resolver;
 use midnight_proof_server::endpoints::PUBLIC_PARAMS;
-use midnight_proof_server::{server, worker_pool::WorkerPool};
-use tracing::{Level, info};
-use tracing_subscriber::filter::Targets;
+use midnight_proof_server::{log_filter, server, worker_pool::WorkerPool};
+use tracing::info;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Layer, Registry};
@@ -125,15 +124,8 @@ async fn main() -> std::io::Result<()> {
 }
 
 fn init_logging(verbose: bool) {
-    let level = if verbose { Level::DEBUG } else { Level::INFO };
     Registry::default()
-        .with(
-            tracing_subscriber::fmt::layer().with_filter(
-                Targets::new()
-                    .with_default(level)
-                    .with_target("zkir", tracing_subscriber::filter::LevelFilter::OFF),
-            ),
-        )
+        .with(tracing_subscriber::fmt::layer().with_filter(log_filter(verbose)))
         .try_init()
         .ok();
 }

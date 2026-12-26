@@ -3581,7 +3581,6 @@ dependencies = [
  "function_name",
  "futures",
  "futures-util",
- "hex",
  "introspection",
  "lazy_static",
  "log",

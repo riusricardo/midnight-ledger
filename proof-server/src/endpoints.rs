@@ -20,7 +20,6 @@ use actix_web::{Error, HttpResponse, HttpResponseBuilder, Responder, get, post};
 use base_crypto::data_provider::{self, MidnightDataProvider};
 use base_crypto::data_provider::{FetchMode, OutputMode};
 use futures_util::stream::StreamExt;
-use hex::ToHex;
 use introspection::Introspection;
 use lazy_static::lazy_static;
 use ledger::dust::DustResolver;
@@ -102,6 +101,8 @@ async fn payload_to_bytes(mut payload: Payload) -> Result<Bytes, Error> {
         let chunk = chunk?;
         body.extend_from_slice(&chunk);
     }
+    // The size alone: a body holds the proof's private inputs, and can be large.
+    debug!("Received a request of {} bytes", body.len());
     Ok(body.freeze())
 }
 
@@ -193,10 +194,6 @@ pub(crate) async fn proof_versions() -> impl Responder {
 pub(crate) async fn get_k(payload: Payload) -> Result<HttpResponse, Error> {
     info!("Starting to process request for /k...");
     let request = payload_to_bytes(payload).await?;
-    debug!(
-        "Received request: {}",
-        (&request[..]).encode_hex::<String>()
-    );
 
     let k = proving_versions::k(&request).map_err(ErrorBadRequest)?;
 
@@ -210,10 +207,6 @@ pub(crate) async fn check(
 ) -> Result<HttpResponse, Error> {
     info!("Starting to process request for /check...");
     let request = payload_to_bytes(payload).await?;
-    debug!(
-        "Received request: {}",
-        (&request[..]).encode_hex::<String>()
-    );
     let (ppi, ir): (ProofPreimageVersioned, Option<WrappedIr>) =
         tagged_deserialize(&request[..]).map_err(ErrorBadRequest)?;
     let (_id, updates) = pool
@@ -256,10 +249,6 @@ pub(crate) async fn prove(
 ) -> Result<HttpResponse, Error> {
     info!("Starting to process request for /prove...");
     let request = payload_to_bytes(payload).await?;
-    debug!(
-        "Received request: {}",
-        (&request[..]).encode_hex::<String>()
-    );
     let (ppi, data, binding_input): (
         ProofPreimageVersioned,
         Option<ProvingKeyMaterial>,
