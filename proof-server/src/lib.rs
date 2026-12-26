@@ -26,6 +26,7 @@ use crate::endpoints::{
 };
 use crate::worker_pool::WorkerPool;
 
+mod built_in_keys;
 pub mod endpoints;
 #[cfg(feature = "gpu")]
 pub mod params_cache;

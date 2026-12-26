@@ -13,12 +13,13 @@
 
 use std::sync::Arc;
 
-use ledger::prove::Resolver;
 use rand::rngs::OsRng;
 #[allow(unused_imports)]
 use serialize::{peek_tag, tagged_deserialize};
-use std::io::Cursor;
-use transient_crypto::proofs::{Proof, ProofPreimage, ProvingError, Zkir};
+use std::io::{self, Cursor};
+use transient_crypto::proofs::{
+    KeyLocation, Proof, ProofPreimage, ProvingError, ProvingKeyMaterial, Resolver, Zkir,
+};
 use zkir as zkir_v2;
 
 use crate::endpoints::prover_params;
@@ -70,11 +71,22 @@ pub(crate) fn check(ppi: Arc<ProofPreimage>, ir: &[u8]) -> Result<Vec<Option<usi
     }
 }
 
+/// Resolves every location to the keys it holds.
+struct Keys<'a>(&'a ProvingKeyMaterial);
+
+impl Resolver for Keys<'_> {
+    async fn resolve_key(&self, _: KeyLocation) -> io::Result<Option<ProvingKeyMaterial>> {
+        Ok(Some(self.0.clone()))
+    }
+}
+
+/// Proves `ppi` against `keys`: the request's own, or a built-in circuit's.
 pub(crate) async fn prove(
     ppi: Arc<ProofPreimage>,
-    ir_source: &[u8],
-    resolver: &Resolver,
+    keys: &ProvingKeyMaterial,
 ) -> Result<(Proof, Vec<Option<usize>>), WorkError> {
+    let resolver = &Keys(keys);
+    let ir_source = &keys.ir_source[..];
     let bad_input = |e: &dyn std::fmt::Display| WorkError::BadInput(e.to_string());
     let tag = peek_tag(&mut std::io::Cursor::new(ir_source)).map_err(|e| bad_input(&e))?;
     match tag.as_str() {

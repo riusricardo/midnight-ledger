@@ -36,11 +36,12 @@ use storage::db::InMemoryDB;
 use tracing::{debug, info};
 use transient_crypto::commitment::PedersenRandomness;
 use transient_crypto::curve::Fr;
-use transient_crypto::proofs::{KeyLocation, ProvingKeyMaterial, Resolver as ResolverT, WrappedIr};
+use transient_crypto::proofs::{ProvingKeyMaterial, WrappedIr};
 
 use zkir as zkir_v2;
 use zswap::prove::ZswapResolver;
 
+use crate::built_in_keys::built_in_keys;
 use crate::versioned_ir;
 use crate::worker_pool::{JobStatus, WorkError, WorkerPool, WorkerPoolError};
 
@@ -205,33 +206,7 @@ pub(crate) async fn check(
             rt.block_on(async move {
                 let ir = match ir {
                     Some(ir) => ir.0,
-                    None => {
-                        let resolver = Resolver::new(
-                            PUBLIC_PARAMS.clone(),
-                            DustResolver(
-                                MidnightDataProvider::new(
-                                    FetchMode::OnDemand,
-                                    OutputMode::Log,
-                                    ledger::dust::DUST_EXPECTED_FILES.to_owned(),
-                                )
-                                .expect("data provider initialization failed"),
-                            ),
-                            Box::new(move |_: KeyLocation| Box::pin(std::future::ready(Ok(None)))),
-                        );
-                        let proof_data = resolver
-                            .resolve_key(ppi.key_location().clone())
-                            .await
-                            .map_err(|e| WorkError::BadInput(e.to_string()))?;
-
-                        proof_data
-                            .ok_or_else(|| {
-                                WorkError::BadInput(format!(
-                                    "couldn't find built-in key {}",
-                                    ppi.key_location().0
-                                ))
-                            })?
-                            .ir_source
-                    }
+                    None => built_in_keys(ppi.key_location()).await?.ir_source.clone(),
                 };
                 let result = match ppi {
                     ProofPreimageVersioned::V2(ppi) => {
@@ -270,7 +245,6 @@ pub(crate) async fn prove(
         Option<Fr>,
     ) = tagged_deserialize(&request[..]).map_err(ErrorBadRequest)?;
 
-    let data_resolver = data.clone();
     let (_id, updates) = pool
         .submit_and_subscribe(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
@@ -278,20 +252,6 @@ pub(crate) async fn prove(
                 .build()
                 .unwrap();
             rt.block_on(async move {
-                let resolver = Resolver::new(
-                    PUBLIC_PARAMS.clone(),
-                    DustResolver(
-                        MidnightDataProvider::new(
-                            FetchMode::OnDemand,
-                            OutputMode::Log,
-                            ledger::dust::DUST_EXPECTED_FILES.to_owned(),
-                        )
-                        .expect("data provider initialization failed"),
-                    ),
-                    Box::new(move |_: KeyLocation| {
-                        Box::pin(std::future::ready(Ok(data_resolver.clone())))
-                    }),
-                );
                 let proof = match ppi {
                     ProofPreimageVersioned::V2(mut ppi) => {
                         if let Some(binding_input) = binding_input {
@@ -300,22 +260,11 @@ pub(crate) async fn prove(
                             ppi = Arc::new(inner);
                         }
                         let proving_data = match data {
-                            Some(pkm) => pkm,
-                            None => resolver
-                                .resolve_key(ppi.key_location.clone())
-                                .await
-                                .map_err(|e| WorkError::BadInput(e.to_string()))?
-                                .ok_or_else(|| {
-                                    WorkError::BadInput(format!(
-                                        "couldn't find key {}",
-                                        ppi.key_location.0
-                                    ))
-                                })?,
+                            Some(pkm) => Arc::new(pkm),
+                            None => built_in_keys(&ppi.key_location).await?,
                         };
 
-                        let proof = versioned_ir::prove(ppi, &proving_data.ir_source, &resolver)
-                            .await?
-                            .0;
+                        let proof = versioned_ir::prove(ppi, &proving_data).await?.0;
 
                         ProofVersioned::V2(proof)
                     }
