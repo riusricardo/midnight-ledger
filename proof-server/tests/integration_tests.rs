@@ -1078,3 +1078,86 @@ mod fetch_params_endpoint {
         stop_server(server).await;
     }
 }
+
+mod full_queue {
+    use super::common::*;
+    use super::test_data::create_zswap_output_proof_preimage;
+    use serialize::tagged_serialize;
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::{Duration, Instant};
+    use transient_crypto::proofs::WrappedIr;
+
+    const JOB_ENDPOINTS: &[&str] = &["/prove", "/check", "/prove-tx"];
+
+    /// A server whose queue holds one job and is full: it has no worker, so the
+    /// job stays there.
+    async fn full_server() -> TestServer {
+        let server = start_server(0, 1);
+        let job = (create_zswap_output_proof_preimage(), None::<WrappedIr>);
+        let mut body = Vec::new();
+        tagged_serialize(&job, &mut body).expect("in-memory serialization");
+        let request = HTTP_CLIENT
+            .post(format!("{}/check", server.base_url()))
+            .body(body);
+        tokio::spawn(async move { request.send().await });
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let ready = HTTP_CLIENT.get(format!("{}/ready", server.base_url()));
+            if ready.send().await.expect("Request failed").status() == 503 {
+                return server;
+            }
+            assert!(Instant::now() < deadline, "the queue never filled");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    }
+
+    /// The refusal does not wait for the body: a client that has sent the request's
+    /// head alone has its answer.
+    #[tokio::test]
+    async fn refuses_before_the_body_is_sent() {
+        let server = full_server().await;
+        for endpoint in JOB_ENDPOINTS {
+            let port = server.port;
+            let answer = tokio::task::spawn_blocking(move || {
+                let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .expect("a read timeout");
+                let head = format!(
+                    "POST {endpoint} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000000000\r\n\r\n"
+                );
+                stream.write_all(head.as_bytes()).expect("send the head");
+                let mut answer = [0; 12];
+                stream
+                    .read_exact(&mut answer)
+                    .map(|()| String::from_utf8_lossy(&answer).into_owned())
+            })
+            .await
+            .expect("the client's thread");
+            assert_eq!(
+                answer.expect("an answer before the body"),
+                "HTTP/1.1 429",
+                "{endpoint}"
+            );
+        }
+        stop_server(server).await;
+    }
+
+    /// A client in the middle of a large body gets the refusal, not an error.
+    #[tokio::test]
+    async fn a_client_sending_a_large_body_gets_the_refusal() {
+        let server = full_server().await;
+        let body = vec![0u8; 64 << 20];
+        for endpoint in JOB_ENDPOINTS {
+            let response = build_client(LONG_REQUEST_TIMEOUT_SECS)
+                .post(format!("{}{endpoint}", server.base_url()))
+                .body(body.clone())
+                .send()
+                .await
+                .unwrap_or_else(|e| panic!("{endpoint}: {e:?}"));
+            assert_eq!(response.status(), 429, "{endpoint}");
+        }
+        stop_server(server).await;
+    }
+}
