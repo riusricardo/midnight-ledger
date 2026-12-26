@@ -44,7 +44,7 @@ docker run -d --name midnight-proof-server --restart unless-stopped \
 | `proof-server-gpu` volume | keeps the GPU calibration, measured once on the first start |
 
 Options go after the image name, as with upstream's image, for example
-`... ricardomnf/midnight-proof-server-gpu:9.0.2-3 --num-workers 4 -v`. A command that is not an option
+`... ricardomnf/midnight-proof-server-gpu:9.0.2-3 --num-workers 4`. A command that is not an option
 runs as given: `... ricardomnf/midnight-proof-server-gpu:9.0.2-3 midnight-proof-server --help`.
 
 The first start with an empty parameters volume downloads the parameters and the built-in circuits'
@@ -173,7 +173,7 @@ Each option can also be given as its environment variable (`-e NAME=value`).
 | `--job-timeout` | `MIDNIGHT_PROOF_SERVER_JOB_TIMEOUT` | 600 | seconds a job may take |
 | `--params-cache-mib` | `MIDNIGHT_PROOF_SERVER_PARAMS_CACHE_MIB` | 256 | prover parameters kept in memory between proofs (0: none; proofs running at once share them all the same) |
 | `--no-fetch-params` | `MIDNIGHT_PROOF_SERVER_NO_FETCH_PARAMS` | off | never download parameters (see below) |
-| `-v`, `--verbose` | `MIDNIGHT_PROOF_SERVER_VERBOSE` | off | debug logging, for troubleshooting |
+| `-v`, `--verbose` | `MIDNIGHT_PROOF_SERVER_VERBOSE` | off | debug logging, for troubleshooting. A request is logged by its size alone. Images up to `9.0.2-3` log its whole content, the proof's private inputs included: keep or delete their logs as secrets |
 | `-p`, `--port` | `MIDNIGHT_PROOF_SERVER_PORT`, else `PORT` | 6300 | the port inside the container |
 | | `MIDNIGHT_DEVICE` | `auto` | `auto`: each operation on the GPU or the CPU by size; `gpu` or `cpu` forces one. `auto` and `gpu` need a usable GPU |
 | | `MIDNIGHT_GPU_DEVICE` | 0 | which of the GPUs the container sees |

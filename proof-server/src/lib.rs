@@ -19,6 +19,7 @@ use actix_web::middleware::Logger;
 use actix_web::web::{self, Data};
 use actix_web::{App, HttpServer};
 use std::sync::Arc;
+use tracing_subscriber::filter::{LevelFilter, Targets};
 
 use crate::endpoints::{
     check, fetch_k, get_k, health, proof_versions, prove, prove_transaction, ready, version,
@@ -30,6 +31,19 @@ pub mod endpoints;
 pub mod params_cache;
 pub mod versioned_ir;
 pub mod worker_pool;
+
+/// What the server logs: events down to INFO, or to DEBUG if `verbose`, and none of
+/// the zkir crates'.
+pub fn log_filter(verbose: bool) -> Targets {
+    let level = if verbose {
+        LevelFilter::DEBUG
+    } else {
+        LevelFilter::INFO
+    };
+    Targets::new()
+        .with_default(level)
+        .with_target("midnight_zkir", LevelFilter::OFF)
+}
 
 pub fn server(port: u16, fetch_params: bool, pool: WorkerPool) -> std::io::Result<(Server, u16)> {
     let pool = Arc::new(pool);
