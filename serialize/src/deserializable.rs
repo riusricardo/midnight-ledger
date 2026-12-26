@@ -139,6 +139,20 @@ where
 
     fn deserialize(reader: &mut impl Read, recursion_depth: u32) -> std::io::Result<Self>;
 
+    /// Deserializes `len` consecutive values, the elements of a `Vec`. Bytes are
+    /// read in bulk instead of one by one; the outcome is the same.
+    fn deserialize_elements(
+        reader: &mut impl Read,
+        len: usize,
+        recursion_depth: u32,
+    ) -> std::io::Result<Vec<Self>> {
+        let mut result = Vec::with_bounded_capacity(len);
+        for _ in 0..len {
+            result.push(Self::deserialize(reader, recursion_depth)?);
+        }
+        Ok(result)
+    }
+
     fn check_rec(depth: &mut u32) -> std::io::Result<()> {
         if Self::LIMIT_RECURSION {
             *depth += 1;
@@ -157,11 +171,7 @@ impl<T: Deserializable> Deserializable for Vec<T> {
     fn deserialize(reader: &mut impl Read, mut recursion_depth: u32) -> std::io::Result<Self> {
         Self::check_rec(&mut recursion_depth)?;
         let len = <u32 as Deserializable>::deserialize(reader, recursion_depth)?;
-        let mut result = Vec::with_bounded_capacity(len as usize);
-        for _ in 0..len {
-            result.push(<T as Deserializable>::deserialize(reader, recursion_depth)?);
-        }
-        Ok(result)
+        T::deserialize_elements(reader, len as usize, recursion_depth)
     }
 }
 

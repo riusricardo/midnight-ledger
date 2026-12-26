@@ -116,7 +116,7 @@ impl Tagged for bool {
 }
 
 macro_rules! via_le_bytes {
-    ($ty:ty, $len:expr_2021) => {
+    ($ty:ty, $len:expr_2021 $(, $deserialize_elements:item)?) => {
         impl Serializable for $ty {
             fn serialize(&self, writer: &mut impl std::io::Write) -> std::io::Result<()> {
                 writer.write_all(&self.to_le_bytes()[..])
@@ -132,6 +132,8 @@ macro_rules! via_le_bytes {
                 reader.read_exact(&mut buf[..])?;
                 Ok(<$ty>::from_le_bytes(buf))
             }
+
+            $($deserialize_elements)?
         }
 
         impl Tagged for $ty {
@@ -199,7 +201,26 @@ macro_rules! via_scale {
     };
 }
 
-via_le_bytes!(u8, 1);
+via_le_bytes!(
+    u8,
+    1,
+    fn deserialize_elements(
+        reader: &mut impl Read,
+        len: usize,
+        _recursion_depth: u32,
+    ) -> std::io::Result<Vec<u8>> {
+        let mut result = Vec::with_bounded_capacity(len);
+        reader.by_ref().take(len as u64).read_to_end(&mut result)?;
+        if result.len() < len {
+            // As `read_exact` answers for a single byte.
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "failed to fill whole buffer",
+            ));
+        }
+        Ok(result)
+    }
+);
 via_le_bytes!(u16, 2);
 via_le_bytes!(i8, 1);
 via_le_bytes!(i16, 2);
