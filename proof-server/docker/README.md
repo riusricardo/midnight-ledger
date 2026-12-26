@@ -32,18 +32,17 @@ arm64 by cross-compilation, and loaded as `proof-server-gpu:<version>-amd64` and
 machine's own platform is also tagged `proof-server-gpu:<version>`. `--platforms` selects platforms.
 
 To publish, push the per-platform tags and assemble the multi-platform tags in the registry, as
-upstream's release does. A later build of a version already published gets its own tag,
-`<version>-<n>`, so that `<version>` keeps meaning what it did:
+upstream's release does. A later build of a version replaces it under the same tag:
 
 ```bash
-tag=9.0.2-3
+tag=9.0.2
 docker tag proof-server-gpu:9.0.2-amd64 <registry>/<name>:$tag-amd64   # and -arm64
 docker push <registry>/<name>:$tag-amd64                               # and -arm64
-docker buildx imagetools create -t <registry>/<name>:$tag \
+docker buildx imagetools create -t <registry>/<name>:$tag -t <registry>/<name>:latest \
   <registry>/<name>:$tag-amd64 <registry>/<name>:$tag-arm64
 ```
 
-`latest` is the newest ledger's image, so a Ledger 9 build does not move it.
+`latest` is the Ledger 9 image; a Ledger 10 build does not move it.
 
 ## Provenance
 
