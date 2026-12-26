@@ -177,6 +177,7 @@ Each option can also be given as its environment variable (`-e NAME=value`).
 | `-p`, `--port` | `MIDNIGHT_PROOF_SERVER_PORT`, else `PORT` | 6300 | the port inside the container |
 | | `MIDNIGHT_DEVICE` | `auto` | `auto`: each operation on the GPU or the CPU by size; `gpu` or `cpu` forces one. `auto` and `gpu` need a usable GPU |
 | | `MIDNIGHT_GPU_DEVICE` | 0 | which of the GPUs the container sees |
+| | `MIDNIGHT_GPU_MEMORY_MB` | the memory free at start-up, less a reserve | the most GPU memory the server plans with, in MiB, for a GPU it shares ([below](#sharing-the-gpu)); it only lowers the default |
 | | `MIDNIGHT_AUTOTUNE` | on | `0`: built-in calibration; `refresh`: measure at every start |
 | | `MIDNIGHT_PARAM_SOURCE` | `https://srs.midnight.network/` | where parameters are downloaded from |
 
@@ -196,6 +197,23 @@ requests, set a capacity the host's memory can hold.
 
 One server uses one GPU. For several GPUs, run one container per GPU, each with its own
 `--gpus device=N`, port and calibration volume.
+
+## Sharing the GPU
+
+A server plans with the memory that is free on the GPU when it starts. A program that starts later finds
+little left, and what it takes is missing from the server's plan. When other programs, or a second proof
+server, use the same GPU, give each server a limit:
+
+```bash
+-e MIDNIGHT_GPU_MEMORY_MB=8192     # plan with at most 8 GiB of the GPU's memory
+docker logs midnight-proof-server 2>&1 | grep 'GPU memory to plan with'     # what is in effect
+```
+
+Within the limit, proofs that run together wait for each other's memory, and an operation that does not
+fit whole runs in parts, which takes longer. A circuit too large for the limit fails (HTTP 503 or 500),
+and a limit too small for any proof is not noticed at the start, so prove your largest contract once after
+setting it. The GPU driver's own memory for each server comes on top of the limit. A value that is not a
+positive number stops the start.
 
 ## Parameters and keys
 
@@ -240,7 +258,7 @@ one does not (above). Their `--job-capacity` was 10; now it follows the workers.
 | Symptom | Check |
 |---|---|
 | The container exits with `GPU proving cannot start` | the line names the cause. `--gpus all` given? The NVIDIA Container Toolkit installed (`docker info \| grep -i nvidia`)? `docker run --rm --gpus all --entrypoint nvidia-smi <image>` sees the GPU? To prove on the CPU, set `-e MIDNIGHT_DEVICE=cpu` |
-| HTTP 503 or 500 from `/prove`, `failed on the GPU` in the log | the log line names the operation and the error. Out of device memory: fewer workers or `--params-cache-mib 0` lower the memory in use |
+| HTTP 503 or 500 from `/prove`, `failed on the GPU` in the log | the log line names the operation and the error. Out of device memory: proofs that run together wait for each other's memory, so another program holds it (`nvidia-smi` lists them), or the circuit is too large for the GPU or for `MIDNIGHT_GPU_MEMORY_MB`. `--params-cache-mib 0` frees what the parameters of earlier proofs keep |
 | `autotune --show` exits with 2 | no calibration in effect: no GPU visible to the container, or `MIDNIGHT_AUTOTUNE=0` |
 | HTTP 429 from `/prove` | the job queue is full: raise `--job-capacity` or the workers |
 | `/ready` answers 503 | all workers busy and the queue full; it answers 200 again when jobs finish |
