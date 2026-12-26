@@ -37,7 +37,7 @@ use transient_crypto::proofs::{
 
 use zswap::prove::ZswapResolver;
 
-use crate::worker_pool::{JobStatus, WorkError, WorkerPool};
+use crate::worker_pool::{JobStatus, WorkError, WorkerPool, WorkerPoolError};
 
 lazy_static! {
     pub static ref PUBLIC_PARAMS: ZswapResolver = ZswapResolver(
@@ -104,6 +104,16 @@ async fn payload_to_bytes(mut payload: Payload) -> Result<Bytes, Error> {
     // The size alone: a body holds the proof's private inputs, and can be large.
     debug!("Received a request of {} bytes", body.len());
     Ok(body.freeze())
+}
+
+/// Reads the body of a request whose job goes to `pool`, unless the pool would
+/// refuse the job now: the client then has its answer without sending the body, and
+/// the server does not hold it. Submitting the job asks again.
+async fn job_payload(pool: &WorkerPool, payload: Payload) -> Result<Bytes, Error> {
+    if pool.requests.is_full().await {
+        return Err(WorkerPoolError::JobQueueFull.into());
+    }
+    payload_to_bytes(payload).await
 }
 
 #[get("/version")]
@@ -206,7 +216,7 @@ pub(crate) async fn check(
     payload: Payload,
 ) -> Result<HttpResponse, Error> {
     info!("Starting to process request for /check...");
-    let request = payload_to_bytes(payload).await?;
+    let request = job_payload(&pool, payload).await?;
     let (ppi, ir): (ProofPreimageVersioned, Option<WrappedIr>) =
         tagged_deserialize(&request[..]).map_err(ErrorBadRequest)?;
     let (_id, updates) = pool
@@ -248,7 +258,7 @@ pub(crate) async fn prove(
     payload: Payload,
 ) -> Result<HttpResponse, Error> {
     info!("Starting to process request for /prove...");
-    let request = payload_to_bytes(payload).await?;
+    let request = job_payload(&pool, payload).await?;
     let (ppi, data, binding_input): (
         ProofPreimageVersioned,
         Option<ProvingKeyMaterial>,
