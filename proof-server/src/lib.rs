@@ -24,6 +24,7 @@ use tracing_subscriber::filter::{LevelFilter, Targets};
 use crate::endpoints::{check, fetch_k, get_k, health, proof_versions, prove, ready, version};
 use crate::worker_pool::WorkerPool;
 
+mod built_in_keys;
 pub mod endpoints;
 #[cfg(feature = "gpu")]
 pub mod params_cache;
