@@ -256,13 +256,18 @@ impl<T: Zkir> Distribution<ProverKey<T>> for Standard {
         let size: u8 = rng.gen_range(0..32);
         let mut bytes = Vec::with_bounded_capacity(size as usize);
         rng.fill_bytes(&mut bytes);
-        ProverKey(Arc::new(Mutex::new(InnerProverKey::Uninitialized(bytes))))
+        ProverKey(Arc::new(Mutex::new(InnerProverKey::uninitialized(bytes))))
     }
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum InnerProverKey<T: Zkir> {
-    Uninitialized(Vec<u8>),
+    /// The key's bytes and their hash, the key's place in [`PK_CACHE`]. A key can
+    /// be large, so it is hashed once.
+    Uninitialized {
+        data: Vec<u8>,
+        hash: HashOutput,
+    },
     Invalid(Vec<u8>),
     Initialized(Arc<T::ProverKey>),
 }
@@ -285,15 +290,19 @@ lazy_static! {
 }
 
 impl<T: Zkir> InnerProverKey<T> {
+    fn uninitialized(data: Vec<u8>) -> Self {
+        let hash = persistent_hash(&data);
+        InnerProverKey::Uninitialized { data, hash }
+    }
+
     fn try_cache(&mut self) {
-        let hash = match self {
-            InnerProverKey::Uninitialized(data) => persistent_hash(&data[..]),
-            _ => return,
+        let InnerProverKey::Uninitialized { hash, .. } = self else {
+            return;
         };
         if let Some(pk) = PK_CACHE
             .lock()
             .ok()
-            .and_then(|mut c| c.get(&hash).cloned())
+            .and_then(|mut c| c.get(hash).cloned())
             .and_then(|ptr| ptr.downcast().ok())
         {
             *self = InnerProverKey::Initialized(pk);
@@ -313,41 +322,35 @@ impl<T: Zkir> ProverKey<T> {
     pub fn init(&self) -> Result<Arc<T::ProverKey>, ProvingError> {
         let mut mutex = self.0.lock().expect("mutex is not poisoned");
         mutex.try_cache();
-        let data = match &*mutex {
+        let (data, hash) = match &mut *mutex {
             InnerProverKey::Initialized(key) => {
                 return Ok(key.clone());
             }
             InnerProverKey::Invalid(_) => {
                 return Err(anyhow::anyhow!("known invalid verifier key"));
             }
-            InnerProverKey::Uninitialized(data) => data.clone(),
+            InnerProverKey::Uninitialized { data, hash } => (data, *hash),
         };
-        let mut inner_reader = &mut &data[..];
-        let read_inner = |inner_reader| {
-            let pk = T::read_raw_pk(inner_reader)?;
-            Ok(pk)
-        };
-        let res: Result<_, ProvingError> = read_inner(&mut inner_reader);
-        match res {
+        match T::read_raw_pk(&data[..]) {
             Ok(pk) => {
                 let key = Arc::new(pk);
                 PK_CACHE
                     .lock()
                     .ok()
-                    .and_then(|mut c| c.put(persistent_hash(&data), key.clone()));
+                    .and_then(|mut c| c.put(hash, key.clone()));
                 *mutex = InnerProverKey::Initialized(key.clone());
                 Ok(key)
             }
             Err(e) => {
-                *mutex = InnerProverKey::Invalid(data);
-                Err(e)
+                *mutex = InnerProverKey::Invalid(std::mem::take(data));
+                Err(e.into())
             }
         }
     }
 
     fn inner_serialize<W: std::io::Write>(&self, mut writer: W) -> std::io::Result<()> {
         match &*self.0.lock().expect("mutex is not poisoned") {
-            InnerProverKey::Uninitialized(data) | InnerProverKey::Invalid(data) => {
+            InnerProverKey::Uninitialized { data, .. } | InnerProverKey::Invalid(data) => {
                 writer.write_all(data)?;
                 Ok(())
             }
@@ -386,7 +389,7 @@ impl<T: Zkir> Serializable for ProverKey<T> {
 impl<T: Zkir> Deserializable for ProverKey<T> {
     fn deserialize(reader: &mut impl Read, recursion_depth: u32) -> Result<Self, std::io::Error> {
         let buf = <Vec<u8> as Deserializable>::deserialize(reader, recursion_depth)?;
-        let mut pk = InnerProverKey::Uninitialized(buf);
+        let mut pk = InnerProverKey::uninitialized(buf);
         pk.try_cache();
         Ok(Self(Arc::new(Mutex::new(pk))))
     }
