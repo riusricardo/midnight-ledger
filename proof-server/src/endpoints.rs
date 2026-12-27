@@ -24,7 +24,7 @@ use lazy_static::lazy_static;
 use ledger::proving_versions;
 use ledger::structure::{ProofPreimageVersioned, ProofVersioned};
 use rand::rngs::OsRng;
-use serialize::{peek_tag, tagged_deserialize, tagged_serialize};
+use serialize::{Deserializable, Tagged, peek_tag, tagged_deserialize, tagged_serialize};
 use std::sync::Arc;
 use tracing::{debug, info};
 use transient_crypto::curve::Fr;
@@ -82,14 +82,20 @@ async fn payload_to_bytes(mut payload: Payload) -> Result<Bytes, Error> {
     Ok(body.freeze())
 }
 
-/// Reads the body of a request whose job goes to `pool`, unless the pool would
+/// Reads and decodes a request whose job goes to `pool`, unless the pool would
 /// refuse the job now: the client then has its answer without sending the body, and
-/// the server does not hold it. Submitting the job asks again.
-async fn job_payload(pool: &WorkerPool, payload: Payload) -> Result<Bytes, Error> {
+/// the server does not hold it. Submitting the job asks again. The body ends here:
+/// it can hold a contract's keys, which the decoded request holds as well, for as
+/// long as its job waits and runs.
+async fn job_request<T: Deserializable + Tagged>(
+    pool: &WorkerPool,
+    payload: Payload,
+) -> Result<T, Error> {
     if pool.requests.is_full().await {
         return Err(WorkerPoolError::JobQueueFull.into());
     }
-    payload_to_bytes(payload).await
+    let body = payload_to_bytes(payload).await?;
+    tagged_deserialize(&body[..]).map_err(ErrorBadRequest)
 }
 
 #[get("/version")]
@@ -192,9 +198,8 @@ pub(crate) async fn check(
     payload: Payload,
 ) -> Result<HttpResponse, Error> {
     info!("Starting to process request for /check...");
-    let request = job_payload(&pool, payload).await?;
     let (ppi, ir): (ProofPreimageVersioned, Option<WrappedIr>) =
-        tagged_deserialize(&request[..]).map_err(ErrorBadRequest)?;
+        job_request(&pool, payload).await?;
     let (_id, updates) = pool
         .submit_and_subscribe(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
@@ -234,12 +239,11 @@ pub(crate) async fn prove(
     payload: Payload,
 ) -> Result<HttpResponse, Error> {
     info!("Starting to process request for /prove...");
-    let request = job_payload(&pool, payload).await?;
     let (ppi, data, binding_input): (
         ProofPreimageVersioned,
         Option<ProvingKeyMaterial>,
         Option<Fr>,
-    ) = tagged_deserialize(&request[..]).map_err(ErrorBadRequest)?;
+    ) = job_request(&pool, payload).await?;
 
     let (_id, updates) = pool
         .submit_and_subscribe(move || {
