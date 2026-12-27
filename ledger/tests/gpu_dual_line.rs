@@ -68,8 +68,8 @@ const GPU_OP_COUNT_THROUGH_V2_TAKES_V1_OP_KIND: fn(usize, via_v1::diag::OpKind) 
 #[allow(dead_code)]
 fn _backend_types_are_one_through_both_forks(
     e: via_v1::GpuError,
-    b: via_v1::PrecomputedBases,
-) -> (via_v2::GpuError, via_v2::PrecomputedBases) {
+    b: via_v1::BasesSlot,
+) -> (via_v2::GpuError, via_v2::BasesSlot) {
     (e, b)
 }
 
@@ -456,8 +456,8 @@ fn check_one_crate_instance() {
         TypeId::of::<via_v2::diag::OpKind>(),
     );
     let bases = (
-        TypeId::of::<via_v1::PrecomputedBases>(),
-        TypeId::of::<via_v2::PrecomputedBases>(),
+        TypeId::of::<via_v1::BasesSlot>(),
+        TypeId::of::<via_v2::BasesSlot>(),
     );
     let error = (
         TypeId::of::<via_v1::GpuError>(),
@@ -465,13 +465,13 @@ fn check_one_crate_instance() {
     );
     eprintln!(
         "   TypeId through midnight_proofs_v1 == through midnight_proofs: OpKind {} \
-         PrecomputedBases {} GpuError {}",
+         BasesSlot {} GpuError {}",
         op_kind.0 == op_kind.1,
         bases.0 == bases.1,
         error.0 == error.1
     );
     assert_eq!(op_kind.0, op_kind.1, "diag::OpKind is two types: two backend instances");
-    assert_eq!(bases.0, bases.1, "PrecomputedBases is two types: two backend instances");
+    assert_eq!(bases.0, bases.1, "BasesSlot is two types: two backend instances");
     assert_eq!(error.0, error.1, "GpuError is two types: two backend instances");
 
     let ids = (via_v1::line_id(), via_v2::line_id());
