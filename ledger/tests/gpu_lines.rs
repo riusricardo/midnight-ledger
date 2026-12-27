@@ -152,7 +152,7 @@ fn the_backends_types_are_one_through_every_fork() {
         }};
     }
     same!(diag::OpKind);
-    same!(PrecomputedBases);
+    same!(BasesSlot);
     same!(GpuError);
     same!(GpuFailure);
     // Each fork is wired to the backend line of its own curves.

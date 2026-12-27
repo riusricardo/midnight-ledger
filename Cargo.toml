@@ -64,13 +64,18 @@ panic = "abort"
 midnight-base-crypto = { path = "base-crypto" }
 midnight-serialize = { path = "serialize" }
 midnight-transient-crypto = { path = "transient-crypto" }
-# The zk-stdlib v3 release candidates are not on crates.io.
+# The zk-stdlib v3 release candidates are not on crates.io (nor is their
+# midnight-circuits, which comes from the GPU fork below).
 midnight-zk-stdlib = { git = "https://github.com/midnightntwrk/midnight-zk", tag = "midnight-zk-stdlib-v3.0.0-rc.2" }
-midnight-circuits = { git = "https://github.com/midnightntwrk/midnight-zk", tag = "midnight-zk-stdlib-v3.0.0-rc.2" }
 # GPU acceleration: Ledger 10 links three lines of midnight-proofs and
 # midnight-curves, each redirected to its GPU fork, a branch of
 # riusricardo/midnight-zk. Every consumer of a line names it by version, so it
-# links the patched crate; midnight-circuits and midnight-zk-stdlib need no fork.
+# links the patched crate; midnight-zk-stdlib needs no fork.
+# midnight-circuits comes from the same branches. Each holds the released version that
+# this ledger resolves, unchanged but for how the prover computes the witness of a
+# scalar multiplication: with fewer inversions and no square root. The circuits, their
+# keys and the proofs are upstream's, and upstream's verifier accepts them. The entries
+# can go once a release of midnight-circuits has the change.
 # The forks name one CUDA backend (riusricardo/midnight-bls12-381-cuda) by the
 # same git spec, and it takes the three curves lines through these same patches.
 # Cargo.lock pins the commit of each branch and of the backend. Update it with
@@ -79,12 +84,15 @@ midnight-circuits = { git = "https://github.com/midnightntwrk/midnight-zk", tag 
 #   0.9.x / 0.4.x: zkir 4 (IR v4), every built-in circuit. On upstream's tag above.
 midnight-proofs = { git = "https://github.com/riusricardo/midnight-zk", branch = "gpu/proofs-0.9" }
 midnight-curves = { git = "https://github.com/riusricardo/midnight-zk", branch = "gpu/proofs-0.9" }
+midnight-circuits = { git = "https://github.com/riusricardo/midnight-zk", branch = "gpu/proofs-0.9" }
 #   0.8.x / 0.3.x: zkir 2.2 (IR v2.2) and zkir 3 (IR v3).
 midnight-proofs-v2 = { git = "https://github.com/riusricardo/midnight-zk", branch = "gpu/proofs-0.8", package = "midnight-proofs" }
 midnight-curves-v2 = { git = "https://github.com/riusricardo/midnight-zk", branch = "gpu/proofs-0.8", package = "midnight-curves" }
+midnight-circuits-v2 = { git = "https://github.com/riusricardo/midnight-zk", branch = "gpu/proofs-0.8", package = "midnight-circuits" }
 #   0.7.x / 0.2.x: zkir 2.2 for IR v2.0 and v2.1, the contracts compiled before.
 midnight-proofs-v1 = { git = "https://github.com/riusricardo/midnight-zk", branch = "gpu/proofs-0.7", package = "midnight-proofs" }
 midnight-curves-v1 = { git = "https://github.com/riusricardo/midnight-zk", branch = "gpu/proofs-0.7", package = "midnight-curves" }
+midnight-circuits-v1 = { git = "https://github.com/riusricardo/midnight-zk", branch = "gpu/proofs-0.7", package = "midnight-circuits" }
 
 [workspace.metadata.spellcheck]
 config = ".spellcheck/cargo-spellcheck.toml"

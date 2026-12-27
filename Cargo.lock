@@ -3184,7 +3184,7 @@ dependencies = [
 [[package]]
 name = "midnight-bls12-381-cuda"
 version = "0.3.1"
-source = "git+https://github.com/riusricardo/midnight-bls12-381-cuda?branch=main#57ad7489ed205d46b5fdb62e7a6ad4b61ed38f74"
+source = "git+https://github.com/riusricardo/midnight-bls12-381-cuda?branch=main#cf8b279b12fe97546e4068552cf582386ba28673"
 dependencies = [
  "ff 0.13.1",
  "group 0.13.0",
@@ -3196,7 +3196,6 @@ dependencies = [
  "midnight-curves 0.3.1",
  "midnight-curves 0.4.0-rc.2",
  "once_cell",
- "rayon",
  "static_assertions",
  "tracing",
 ]
@@ -3204,8 +3203,7 @@ dependencies = [
 [[package]]
 name = "midnight-circuits"
 version = "6.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54a61b5ebf24a3a2184c7423f373c024b5b1ddb536e65ce90596603455284681"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.7#93bd56ebbf8384cb96b0fa6d834c17a90ceaa59e"
 dependencies = [
  "base64 0.13.1",
  "blake2b_halo2 0.1.0",
@@ -3227,8 +3225,7 @@ dependencies = [
 [[package]]
 name = "midnight-circuits"
 version = "7.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "79ba23314560e105bb1da33551199ae9abaa25188589d8308caddbcd8d1f3448"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.8#4fce3e9273400e00774ec92548a4385ca7aa6b9b"
 dependencies = [
  "base64 0.13.1",
  "ff 0.13.1",
@@ -3252,7 +3249,7 @@ dependencies = [
 [[package]]
 name = "midnight-circuits"
 version = "8.0.0-rc.2"
-source = "git+https://github.com/midnightntwrk/midnight-zk?tag=midnight-zk-stdlib-v3.0.0-rc.2#4575056ad96a2e70321f0bd8577dea2cd8d8b2e3"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.9#3c2fc2140a9aa7ffeec77108c3d8773b25b01f3b"
 dependencies = [
  "base64 0.13.1",
  "ff 0.13.1",
@@ -3296,7 +3293,7 @@ dependencies = [
 [[package]]
 name = "midnight-curves"
 version = "0.2.1"
-source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.7#34e549b30afe84ad5ba646618fd4cab2b8c453cf"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.7#93bd56ebbf8384cb96b0fa6d834c17a90ceaa59e"
 dependencies = [
  "bitvec",
  "blst",
@@ -3322,7 +3319,7 @@ dependencies = [
 [[package]]
 name = "midnight-curves"
 version = "0.3.1"
-source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.8#ec7061897ea8221d3b4ca61f9a55aebe663c32df"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.8#4fce3e9273400e00774ec92548a4385ca7aa6b9b"
 dependencies = [
  "bitvec",
  "blst",
@@ -3351,7 +3348,7 @@ dependencies = [
 [[package]]
 name = "midnight-curves"
 version = "0.4.0-rc.2"
-source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.9#9c033e7020c1c45262f29aa66e10d59b6a2edf01"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.9#3c2fc2140a9aa7ffeec77108c3d8773b25b01f3b"
 dependencies = [
  "bitvec",
  "blst",
@@ -3610,7 +3607,7 @@ dependencies = [
 [[package]]
 name = "midnight-proofs"
 version = "0.7.3"
-source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.7#34e549b30afe84ad5ba646618fd4cab2b8c453cf"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.7#93bd56ebbf8384cb96b0fa6d834c17a90ceaa59e"
 dependencies = [
  "blake2b_simd",
  "ff 0.13.1",
@@ -3619,7 +3616,6 @@ dependencies = [
  "midnight-bls12-381-cuda",
  "midnight-curves 0.2.1",
  "num-bigint",
- "once_cell",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
  "rayon",
@@ -3632,7 +3628,7 @@ dependencies = [
 [[package]]
 name = "midnight-proofs"
 version = "0.8.2"
-source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.8#ec7061897ea8221d3b4ca61f9a55aebe663c32df"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.8#4fce3e9273400e00774ec92548a4385ca7aa6b9b"
 dependencies = [
  "blake2b_simd",
  "ff 0.13.1",
@@ -3642,7 +3638,6 @@ dependencies = [
  "midnight-bls12-381-cuda",
  "midnight-curves 0.3.1",
  "num-bigint",
- "once_cell",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
  "rayon",
@@ -3655,7 +3650,7 @@ dependencies = [
 [[package]]
 name = "midnight-proofs"
 version = "0.9.0-rc.2"
-source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.9#9c033e7020c1c45262f29aa66e10d59b6a2edf01"
+source = "git+https://github.com/riusricardo/midnight-zk?branch=gpu%2Fproofs-0.9#3c2fc2140a9aa7ffeec77108c3d8773b25b01f3b"
 dependencies = [
  "blake2b_simd",
  "ff 0.13.1",
@@ -3665,7 +3660,6 @@ dependencies = [
  "midnight-bls12-381-cuda",
  "midnight-curves 0.4.0-rc.2",
  "num-bigint",
- "once_cell",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
  "rayon",
