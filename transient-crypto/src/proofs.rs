@@ -850,6 +850,8 @@ impl ProofPreimage {
         let verifier_key = tagged_deserialize::<VerifierKey>(&mut &proof_data.verifier_key[..])?;
         let prover_key =
             Z::load_prover_key_from_tagged(io::Cursor::new(&proof_data.prover_key[..]))?;
+        // A key can take gigabytes: its encoding is not kept beside it while proving.
+        drop(proof_data);
         let (proof, pis, pi_skips) = ir.prove(rng, params, prover_key, self).await?;
         debug!("proof created; verifying to make sure");
         let k = verifier_key.force_init()?.k();

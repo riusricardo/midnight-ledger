@@ -99,6 +99,8 @@ impl<
                     <IrSource as transient_crypto_old::proofs::Zkir>::load_prover_key_from_tagged(
                         std::io::Cursor::new(&proving_data.prover_key[..]),
                     )?;
+                // A key can take gigabytes: its encoding is not kept beside it while proving.
+                drop(proving_data.prover_key);
                 let old_preimage = ir_v1::preimage_to_v1(&preimage);
                 let v1_params = ir_v1::V1Params(self.params);
                 #[cfg_attr(not(feature = "gpu-v1"), allow(unused_variables))]
@@ -121,7 +123,8 @@ impl<
                 Ok(Proof(proof.0))
             }
             _ => {
-                // V2+: use the current pipeline.
+                // V2+: use the current pipeline, which resolves the keys itself.
+                drop(proving_data);
                 let (proof, _) = preimage
                     .prove::<IrSource>(self.rng, self.params, self.resolver)
                     .await?;
