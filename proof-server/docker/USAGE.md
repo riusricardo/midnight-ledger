@@ -193,6 +193,11 @@ together, and requests beyond `--job-capacity` are refused, so the capacity foll
 unless you set it. A waiting request holds its body in memory: with large key material in the
 requests, set a capacity the host's memory can hold.
 
+A contract with a large key needs memory on the host as well as on the GPU. A proof holds its key there,
+and the server keeps the keys of the last contracts after their proofs, up to five for each proof line,
+whatever their size. Prove your largest contracts once and look at the container's memory before you limit
+it, and raise `--job-timeout` if such a proof takes longer than the default.
+
 ## Choosing the GPU
 
 ```bash
